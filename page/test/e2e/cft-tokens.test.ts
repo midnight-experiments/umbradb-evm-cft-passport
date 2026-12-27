@@ -15,8 +15,8 @@
 //                  97,500 and wallet 2's 2,500 spendable, on the token's row in the card too
 //
 // Eight transactions. Runs only with E2E_PROVING=1 and the settings of cft.test.ts (E2E_RELAY_URL,
-// E2E_PROOF_SERVER, E2E_NETWORK, CFT_DIR, PAGE_HOST_PORT, PAGE_HOST_INDEXER_HTTP, PAGE_HOST_INDEXER_WS,
-// PAGE_HOST_SECRETS_ENV_FILE, PAGE_HOST_UMBRADB_URL or PAGE_HOST_TEE_*, E2E_EVIDENCE_FILE, E2E_OPERATION_TIMEOUT_S, E2E_RELAY_FROM_NODE).
+// E2E_PROOF_SERVER, E2E_NETWORK, CFT_DIR, PAGE_HOST_PORT, PAGE_HOST_UMBRADB_URL or PAGE_HOST_TEE_* with
+// PAGE_HOST_UMBRADB_PATHS_URL, E2E_EVIDENCE_FILE, E2E_OPERATION_TIMEOUT_S, E2E_RELAY_FROM_NODE).
 
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -25,7 +25,7 @@ import { after, before, test } from 'node:test';
 import { formatAmount } from '../../src/cft/amounts.ts';
 import { standardTokens, type StandardToken } from '../../src/cft/standard-tokens.ts';
 import { StubWallet } from '../evm-stub.ts';
-import { dumpStorage, fullValue, hits, liveUmbradb, mostInWindow, openPage, opOutcome, records, secretNeedles, startHost, upstreamStarts, type OpenPage, type RunningHost } from './harness.ts';
+import { dumpStorage, fullValue, hits, liveUmbradb, openPage, opOutcome, records, secretNeedles, startHost, umbradbRequests, type OpenPage, type RunningHost } from './harness.ts';
 import { startRelayForwarder, type RelayForwarder } from './relay-forwarder.ts';
 
 const enabled = process.env.E2E_PROVING === '1';
@@ -81,9 +81,7 @@ before(async () => {
   if (tokens.length < 2) throw new Error('this file needs a network with two standard tokens (E2E_NETWORK=preprod)');
   [X, Y] = [tokens[0]!, tokens[1]!];
   const pass: Record<string, string> = {};
-  for (const k of ['PAGE_HOST_PORT', 'PAGE_HOST_INDEXER_HTTP', 'PAGE_HOST_INDEXER_WS', 'PAGE_HOST_SECRETS_ENV_FILE', 'PAGE_HOST_BLOCKFROST_PROJECT_ID']) {
-    if (process.env[k]?.trim()) pass[k] = process.env[k]!.trim();
-  }
+  if (process.env.PAGE_HOST_PORT?.trim()) pass.PAGE_HOST_PORT = process.env.PAGE_HOST_PORT.trim();
   host = await startHost({ ...pass, ...liveUmbradb() });
   if (process.env.E2E_RELAY_FROM_NODE === '1') forwarder = await startRelayForwarder(settings().relayUrl, new URL(host.url).origin);
   evidence.tokens = { X, Y };
@@ -98,12 +96,7 @@ after(async () => {
   await host.close();
   await forwarder?.close();
   evidence.relayAnswers = relayAnswers;
-  evidence.indexerRequests = {
-    http: host.host.counts.indexerHttp,
-    ws: host.host.counts.indexerWs,
-    failed: host.host.counts.indexerFailed,
-    mostInOneSecond: mostInWindow(upstreamStarts(host)),
-  };
+  evidence.umbradbRequests = umbradbRequests(host);
   if (process.env.E2E_EVIDENCE_FILE) writeFileSync(process.env.E2E_EVIDENCE_FILE, `${JSON.stringify(evidence, null, 2)}\n`);
 });
 

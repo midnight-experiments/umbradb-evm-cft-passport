@@ -1,15 +1,12 @@
-// The page's chain reads. midnight-js reads contract state from the indexer through the page's host (`/indexer`,
-// `/indexer/ws`; the host adds the key). The page's own reads go to UmbraDB, through the transport in use (the host's
-// forward, or the attested TEE channel): whether a contract exists and where it was deployed, and the Zswap coins a
-// contract holds. A coin the account holds is spent through its Merkle index; whether it is already spent is told by
-// its nullifier. A contract-owned coin's commitment and nullifier depend on the coin and the contract address only, so
-// the page computes both and looks them up among the outputs and inputs UmbraDB lists for the contract's blocks.
+// The page's own chain reads, from UmbraDB through the transport in use (the host's forward, or the attested TEE
+// channel), as midnight-js's are (providers.ts): whether a contract exists and where it was deployed, and the Zswap
+// coins a contract holds. A coin the account holds is spent through its Merkle path (coin-path.ts); whether it is
+// already spent is told by its nullifier. A contract-owned coin's commitment and nullifier depend on the coin and the
+// contract address only, so the page computes both and looks them up among the outputs and inputs UmbraDB lists for the
+// contract's blocks.
 
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { hex0x, umbraGet, UmbraError } from './umbradb-check.ts';
-
-export const indexerHttpUrl = (): string => `${location.origin}/indexer`;
-export const indexerWsUrl = (): string => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/indexer/ws`;
 
 export interface ContractDeploy {
   height: number;
@@ -28,6 +25,12 @@ export async function contractDeploy(address: string): Promise<ContractDeploy | 
     if (e instanceof UmbraError && e.code === 'contract-not-found') return null;
     throw e;
   }
+}
+
+/** The hash of the chain's block 0 (hex, no prefix). */
+export async function genesisHash(): Promise<string> {
+  const r = await umbraGet<{ block: { hash: string } }>('/chain/block', { height: '0' });
+  return r.block.hash.replace(/^0x/, '');
 }
 
 /** What the page has read of one contract's Zswap coins, kept between reads so that each read asks only for newer blocks. */

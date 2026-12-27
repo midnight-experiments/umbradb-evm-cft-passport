@@ -19,18 +19,17 @@ The relay's own behaviour (the routes, the fee policy, refusals, a browser's req
 
 Each suite skips itself without `TEST_RELAY_URL`, or without the build it needs.
 
-1. Start a local network: midnight-relay's `test/localnet/README.md` starts a node, an indexer, the relay's proof
-   server and a user's proof server.
+1. Start a local network: midnight-relay's `test/localnet/README.md` starts a node, UmbraDB, the relay's proof server
+   and a user's proof server.
 2. Start a relay on it from a midnight-relay checkout, with the network's genesis-funded wallet as its wallet:
    `RELAY_MNEMONIC=0000000000000000000000000000000000000000000000000000000000000001`, `RELAY_NETWORK_ID=undeployed`,
-   and the network's node, indexer and relay proof server (midnight-relay's `README.md`, "Configuration"). Wait until
+   and the network's node, UmbraDB and relay proof server (midnight-relay's `README.md`, "Configuration"). Wait until
    its `GET /status` shows `"synced":true`.
 3. From `page/`:
 
    ```sh
    TEST_RELAY_URL=http://127.0.0.1:<relay port> \
-   TEST_INDEXER_HTTP=http://127.0.0.1:<indexer port>/api/v4/graphql \
-   TEST_INDEXER_WS=ws://127.0.0.1:<indexer port>/api/v4/graphql/ws \
+   TEST_UMBRADB_URL=http://127.0.0.1:<UmbraDB port> \
    TEST_USER_PROOF_SERVER=http://127.0.0.1:<user proof server port> \
    TEST_PASSPORT_DIR=<passport build> TEST_CFT_CLIENT_DIR=<cft-client build> \
    npm run test:relay

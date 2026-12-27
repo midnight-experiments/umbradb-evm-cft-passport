@@ -5,7 +5,9 @@
 //                  of the most recently used circuit are kept in memory, and every file in the browser's storage
 //                  across reloads (prover-keys.ts, key-store.ts)
 //   proofs         the user's proof server (a setting)
-//   public data    the indexer through the page's host (same origin; the host adds the key)
+//   public data    UmbraDB, through the transport the page's other reads use (umbradb-check.ts), with the UmbraDB
+//                  provider for midnight-js (vendor/umbradb-provider). The Merkle path of a coin the account spends is
+//                  read before the call (`readSpendState`, coin-path.ts), always through the page's host
 //   wallet, submit the relay (`/balance`, `/submit`): it adds the DUST fee, signs, binds and submits
 //   private state  IndexedDB, one database per MetaMask address (storage.ts)
 //
@@ -14,19 +16,22 @@
 
 import * as ledger from '@midnightntwrk/ledger-v9';
 import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
-import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
 import { createLedger9MidnightProvider, createLedger9WalletProvider, type PrivateStateProvider } from '@midnight-ntwrk/midnight-js-types';
 import { createMidnightProviders } from '@midnight-ntwrk/midnight-js-utils';
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
 
 import { Contract } from '../vendor/passport/src/wallet/contract.js';
 import { makeWitnesses } from '../vendor/passport/src/wallet/witnesses.js';
-import { indexerHttpUrl, indexerWsUrl } from './chain.ts';
+import { umbradbPublicDataProvider } from '../vendor/umbradb-provider/index.ts';
+import { genesisHash } from './chain.ts';
+import { readCoinPath, type OwnedCoin } from './coin-path.ts';
 import { logCall, logged } from './log.ts';
 import { KeyStore, type StoredSummary } from './key-store.ts';
 import { hostZkConfigProvider, type OneCircuitZkConfigProvider } from './prover-keys.ts';
 import { relayClient } from './relay-provider.ts';
 import type { Settings } from './settings.ts';
+import { umbraFetch } from './umbradb-check.ts';
+import { zswapStateOf } from './zswap-state.ts';
 
 /** The two contracts whose circuit files the page's host serves. */
 export type ZkKind = 'account' | 'cft';
@@ -98,6 +103,23 @@ export interface PageProviders {
   providers: any;
   /** The page's session coin public key (hex), the wallet provider's. */
   coinPublicKey: string;
+  /**
+   * Reads from UmbraDB the Merkle path of a coin a contract holds, and keeps it as the Zswap state the contract's next
+   * calls are built with: a call that spends the coin needs it.
+   */
+  readSpendState(coin: OwnedCoin): Promise<void>;
+}
+
+/** How often a wait for a transaction asks UmbraDB again; a block is made every 6 seconds. */
+const POLL_MS = 2000;
+
+/** The package's private-read client, a file of the page's own build. */
+const ipirClient = new URL('../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/vendor/universal-client/ipir-sp-client.wasm', import.meta.url);
+
+async function ipirClientBytes(): Promise<Uint8Array> {
+  const res = await globalThis.fetch(ipirClient);
+  if (!res.ok) throw new Error(`the page's private-read client did not load: ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 /** The providers for one contract: `kind` picks its circuit files. */
@@ -120,9 +142,18 @@ export function pageProviders(settings: Settings, privateStateProvider: PrivateS
     },
   };
 
+  const spendStates = new Map<string, Uint8Array>();
+  // The URL names no host: `umbraFetch` sends each path through the transport in use.
+  const publicDataProvider = umbradbPublicDataProvider({
+    url: 'https://umbradb.invalid',
+    fetch: umbraFetch,
+    pollIntervalMs: POLL_MS,
+    zswapChainState: (address) => spendStates.get(address),
+  });
+
   const providers = createMidnightProviders({
     privateStateProvider,
-    publicDataProvider: indexerPublicDataProvider({ queryURL: indexerHttpUrl(), subscriptionURL: indexerWsUrl(), webSocket: WebSocket as never }),
+    publicDataProvider,
     zkConfigProvider: zk,
     proofProvider,
     walletProvider: createLedger9WalletProvider({
@@ -136,16 +167,24 @@ export function pageProviders(settings: Settings, privateStateProvider: PrivateS
         return ledger.Transaction.deserialize('signature', 'proof', 'binding', answer.tx);
       },
     } as never),
-    midnightProvider: createLedger9MidnightProvider(async (tx: { serialize(): Uint8Array }) => {
+    // midnight-js waits for a transaction by its id, which the provider follows only for the submissions it kept.
+    midnightProvider: publicDataProvider.keepSubmissions(createLedger9MidnightProvider(async (tx: { serialize(): Uint8Array }) => {
       const bytes = tx.serialize();
       const txId = await logged('relay', `POST ${relayHost}/submit`, { tx: `${bytes.length} bytes (finalized)` },
         () => relay.submit(bytes), (id) => ['submitted', { txId: id }]);
       events.submitted?.(txId);
       return txId as never;
-    }),
+    })),
     config: { networkId: settings.networkId, ttlSeconds: 3600 },
   } as never);
-  return { providers, coinPublicKey: keys.coinPublicKey };
+  return {
+    providers,
+    coinPublicKey: keys.coinPublicKey,
+    async readSpendState(coin) {
+      const path = await readCoinPath({ baseUrl: `${location.origin}/umbradb`, genesis: await genesisHash(), wasm: ipirClientBytes }, coin);
+      spendStates.set(coin.contract, zswapStateOf(path));
+    },
+  };
 }
 
 /**

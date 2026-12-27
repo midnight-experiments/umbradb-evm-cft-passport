@@ -1,13 +1,11 @@
-// The page host against stand-in upstreams: static files, circuit files, the indexer forward (HTTP and WebSocket)
-// with the key added upstream only, the UmbraDB holdings forward, the refusals, and the site's values for the page's
-// settings.
+// The page host against a stand-in UmbraDB: static files, circuit files, the forward of UmbraDB's holdings, chain and
+// Merkle path routes, the refusals, and the site's values for the page's settings.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingMessage, type Server } from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +13,6 @@ import { after, before, test } from 'node:test';
 import { ConfigError, loadConfig, type HostConfig } from '../src/config.ts';
 import { createPageHost, listen, type PageHost } from '../src/server.ts';
 
-const KEY = 'standinProjectKey0123456789';
 const root = mkdtempSync(join(tmpdir(), 'page-host-test-'));
 const dist = join(root, 'dist');
 const passport = join(root, 'passport');
@@ -25,7 +22,6 @@ const cftCircuits = join(cft, 'contract', 'managed');
 
 interface Seen { method: string; url: string; headers: IncomingMessage['headers']; body: string }
 const seenHttp: Seen[] = [];
-const seenWs: Seen[] = [];
 let upstream: Server;
 let upstreamPort = 0;
 let host: PageHost;
@@ -33,36 +29,31 @@ let logLines: string[] = [];
 /** An UmbraDB for the settings that name none: the host needs one. */
 const UMBRA = { PAGE_HOST_UMBRADB_URL: 'https://umbradb.example' };
 
-/** A stand-in indexer: answers GraphQL POSTs and echoes WebSocket text frames (unmasked, as a server sends). */
+/** The bytes the stand-in answers its binary routes with: none of them is text. */
+const BYTES = Buffer.from([0, 255, 128, 10, 13, 200]);
+
+/** A stand-in UmbraDB: echoes a JSON body, and answers a contract's state and the tree's routes with bytes and headers. */
 function startUpstream(): Promise<void> {
   upstream = createServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
-      seenHttp.push({ method: req.method!, url: req.url!, headers: req.headers, body: Buffer.concat(chunks).toString() });
+      seenHttp.push({ method: req.method!, url: req.url!, headers: req.headers, body: Buffer.concat(chunks).toString('latin1') });
       if (req.url!.includes('fail=1')) {
-        res.writeHead(503, { 'content-type': 'application/json' });
-        res.end('{"errors":[{"message":"busy"}]}');
+        res.writeHead(503, { 'content-type': 'application/json', 'retry-after': '2' });
+        res.end('{"error":{"code":"busy"}}');
+        return;
+      }
+      if (/\/contracts\/state\?|\/shielded\/\d/.test(req.url!)) {
+        res.writeHead(req.headers.range ? 206 : 200, {
+          'content-type': 'application/octet-stream', 'set-cookie': 'a=b', etag: '"e"', 'x-umbra-block-height': '12', 'x-umbra-config-hash': '0x1',
+          ...(req.headers.range ? { 'content-range': 'bytes 0-5/6' } : {}),
+        });
+        res.end(BYTES);
         return;
       }
       res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'a=b' });
       res.end(JSON.stringify({ data: { echo: Buffer.concat(chunks).toString() } }));
-    });
-  });
-  upstream.on('upgrade', (req: IncomingMessage, socket: Socket) => {
-    seenWs.push({ method: req.method!, url: req.url!, headers: req.headers, body: '' });
-    const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
-    const proto = req.headers['sec-websocket-protocol'] ? `Sec-WebSocket-Protocol: ${String(req.headers['sec-websocket-protocol']).split(',')[0]!.trim()}\r\n` : '';
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${proto}\r\n`);
-    socket.on('data', (frame: Buffer) => {
-      // Small masked client text frames only: FIN+opcode, mask bit + length < 126, 4-byte mask, payload.
-      const opcode = frame[0]! & 0x0f;
-      if (opcode === 8) return socket.end();
-      const len = frame[1]! & 0x7f;
-      const mask = frame.subarray(2, 6);
-      const payload = Buffer.from(frame.subarray(6, 6 + len).map((b, i) => b ^ mask[i % 4]!));
-      const reply = Buffer.from(`echo:${payload.toString()}`);
-      socket.write(Buffer.concat([Buffer.from([0x81, reply.length]), reply]));
     });
   });
   return new Promise((resolve) => upstream.listen(0, '127.0.0.1', () => {
@@ -77,8 +68,6 @@ function config(): HostConfig {
     CFT_DIR: cft,
     PAGE_HOST_PORT: '0',
     PAGE_HOST_DIST: dist,
-    PAGE_HOST_INDEXER_HTTP: `http://127.0.0.1:${upstreamPort}/api/v0`,
-    PAGE_HOST_BLOCKFROST_PROJECT_ID: KEY,
     PAGE_HOST_UMBRADB_URL: `http://127.0.0.1:${upstreamPort}/preview/`,
   });
 }
@@ -136,23 +125,13 @@ function rawPath(path: string): Promise<number> {
   });
 }
 
-test('settings: loopback only, no key in upstream URLs, key from an env file, ws URL derived', () => {
-  assert.throws(() => loadConfig({ PASSPORT_DIR: passport, PAGE_HOST_ADDRESS: '0.0.0.0' }), ConfigError);
-  assert.throws(() => loadConfig({ PASSPORT_DIR: passport, PAGE_HOST_INDEXER_HTTP: 'https://x.example/api?project_id=abc' }), ConfigError);
+test('settings: loopback only, a Passport build, one UmbraDB for everything', () => {
+  assert.throws(() => loadConfig({ PASSPORT_DIR: passport, ...UMBRA, PAGE_HOST_ADDRESS: '0.0.0.0' }), ConfigError);
   assert.throws(() => loadConfig({}), /PASSPORT_DIR/);
-  const envFile = join(root, 'secrets.env');
-  writeFileSync(envFile, `# comment\nOTHER=1\nexport PAGE_HOST_BLOCKFROST_PROJECT_ID="${KEY}"\n`);
-  const c = loadConfig({ PASSPORT_DIR: passport, ...UMBRA, PAGE_HOST_SECRETS_ENV_FILE: envFile });
-  assert.equal(c.projectId, KEY);
-  assert.equal(c.indexerHttp.href, 'https://midnight-preprod.blockfrost.io/api/v0');
-  assert.equal(c.indexerWs.href, 'wss://midnight-preprod.blockfrost.io/api/v0/ws');
+  const c = loadConfig({ PASSPORT_DIR: passport, ...UMBRA });
   assert.equal(c.address, '127.0.0.1');
-  try {
-    loadConfig({ PASSPORT_DIR: passport, ...UMBRA, PAGE_HOST_BLOCKFROST_PROJECT_ID: 'bad key!' });
-    assert.fail('a malformed key is refused');
-  } catch (e) {
-    assert.ok(!String((e as Error).message).includes('bad key!'), 'the error does not echo the key');
-  }
+  assert.equal(c.umbradbUrl?.origin, 'https://umbradb.example');
+  assert.equal(c.umbradbPathsUrl.origin, 'https://umbradb.example', 'the Merkle paths come from it too');
 });
 
 test('serves the page and its assets with their types', async () => {
@@ -208,46 +187,21 @@ test('serves the UmbraCft build\'s circuit files under /zk/cft/, and none withou
   }
 });
 
-test('forwards indexer POSTs with the key added upstream only', async () => {
-  const before = host.counts.indexerHttp;
-  const query = JSON.stringify({ query: '{ block { height } }' });
-  const res = await fetch(`${host.origin()}/indexer?project_id=fromthepage`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', origin: host.origin() },
-    body: query,
-  });
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('set-cookie'), null);
-  const text = await res.text();
-  assert.deepEqual(JSON.parse(text), { data: { echo: query } });
-  const seen = seenHttp.at(-1)!;
-  assert.equal(seen.url, `/api/v0?project_id=${KEY}`);
-  assert.equal(seen.body, query);
-  assert.equal(seen.headers.origin, undefined, 'the browser origin is not forwarded');
-  assert.equal(host.counts.indexerHttp, before + 1);
-  const status = await (await fetch(`${host.origin()}/host/status`)).text();
-  assert.ok(!status.includes(KEY), 'the status never shows the key');
-  assert.equal(JSON.parse(status).projectIdSet, true);
-  assert.ok(!logLines.join('\n').includes(KEY), 'the log never shows the key');
-});
-
-test('passes upstream failures through and counts them', async () => {
-  const failed = host.counts.indexerFailed;
-  const res = await fetch(`${host.origin()}/indexer?fail=1`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+test('passes UmbraDB\'s failures through and counts them', async () => {
+  const failed = host.counts.umbradbFailed;
+  const res = await fetch(`${host.origin()}/umbradb/chain/head?fail=1`);
   assert.equal(res.status, 503);
-  assert.ok(!(await res.text()).includes(KEY));
-  assert.equal(host.counts.indexerFailed, failed + 1);
+  assert.equal(res.headers.get('retry-after'), '2');
+  assert.deepEqual(await res.json(), { error: { code: 'busy' } });
+  assert.equal(host.counts.umbradbFailed, failed + 1);
 });
 
-test('refuses cross-origin, non-JSON, foreign-host and oversized indexer requests', async () => {
+test('refuses a foreign Host and an oversized body; the indexer\'s routes are gone', async () => {
   const n = seenHttp.length;
-  const cross = await fetch(`${host.origin()}/indexer`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://evil.example' }, body: '{}' });
-  assert.equal(cross.status, 403);
-  const plain = await fetch(`${host.origin()}/indexer`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' });
-  assert.equal(plain.status, 415);
-  const big = await fetch(`${host.origin()}/indexer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(1024 * 1024 + 1) }).catch(() => undefined);
+  const big = await fetch(`${host.origin()}/umbradb/holdings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(1024 * 1024 + 1) }).catch(() => undefined);
   assert.ok(big === undefined || big.status === 413);
   assert.equal((await get('/', { host: `evil.example:${new URL(host.origin()).port}` })).status, 421);
+  assert.equal((await get('/indexer?query=x')).status, 404);
   assert.equal(seenHttp.length, n, 'nothing reached the upstream');
 });
 
@@ -328,25 +282,67 @@ test('refuses other UmbraDB paths, wrong methods and cross-origin requests befor
 test('forwards UmbraDB\'s chain reads with their query, and logs no query', async () => {
   const before = host.counts.umbradb;
   const address = `0x${'ab'.repeat(32)}`;
-  for (const [route, query] of [
+  const reads = [
     ['/contracts/deploy', `address=${address}`],
+    ['/contracts/state', `address=${address}&height=12`],
     ['/contracts/states', `address=${address}&since=10&limit=1000`],
+    ['/chain/head', 'x=1'],
+    ['/chain/block', 'height=12'],
     ['/chain/blocks', 'from=12&to=12&include=zswap'],
-  ] as const) {
+    ['/chain/parameters', 'height=12'],
+    ['/chain/transaction', `identifier=${address}`],
+  ] as const;
+  for (const [route, query] of reads) {
     const res = await fetch(`${host.origin()}/umbradb${route}?${query}`, { headers: { origin: host.origin() } });
     assert.equal(res.status, 200, route);
     assert.equal(seenHttp.at(-1)!.url, `/preview${route}?${query}`);
     assert.equal(seenHttp.at(-1)!.method, 'GET');
   }
-  assert.equal(host.counts.umbradb, before + 3);
+  assert.equal(host.counts.umbradb, before + reads.length);
   assert.ok(!logLines.join('\n').includes('ab'.repeat(32)), 'the log never shows the address read');
 
   const n = seenHttp.length;
   assert.equal((await fetch(`${host.origin()}/umbradb/contracts/deploy?address=${address}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 405);
   assert.equal((await fetch(`${host.origin()}/umbradb/contracts/events?address=${address}`)).status, 404, 'only the routes the page reads');
-  assert.equal((await fetch(`${host.origin()}/umbradb/chain/head`)).status, 404);
   assert.equal((await fetch(`${host.origin()}/umbradb/chain/blocks?from=${'1'.repeat(3000)}`)).status, 414);
   assert.equal((await fetch(`${host.origin()}/umbradb/chain/blocks?from=1`, { headers: { origin: 'https://evil.example' } })).status, 403);
+  assert.equal(seenHttp.length, n, 'nothing else reached UmbraDB');
+});
+
+test('passes a contract\'s state on as it is: its bytes, and the headers that say which block it is of', async () => {
+  const res = await fetch(`${host.origin()}/umbradb/contracts/state?address=0xab`, { headers: { accept: 'application/octet-stream, application/json' } });
+  assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(res.headers.get('x-umbra-block-height'), '12');
+  assert.equal(res.headers.get('x-umbra-config-hash'), null, 'only the headers the page reads');
+  assert.equal(res.headers.get('set-cookie'), null);
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), BYTES);
+  assert.equal(seenHttp.at(-1)!.headers.accept, 'application/octet-stream, application/json');
+});
+
+test('forwards the routes of a coin\'s Merkle path: the public files by range, the private read\'s bytes; no other table', async () => {
+  const at = `${host.origin()}/umbradb/shielded`;
+  assert.equal((await fetch(`${at}/manifest`)).status, 200);
+  assert.equal(seenHttp.at(-1)!.url, '/preview/shielded/manifest');
+  const part = await fetch(`${at}/12/file/paths`, { headers: { range: 'bytes=0-', 'if-match': '"e"' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 0-5/6');
+  assert.equal(part.headers.get('etag'), '"e"');
+  assert.equal(seenHttp.at(-1)!.headers.range, 'bytes=0-');
+  assert.equal(seenHttp.at(-1)!.headers['if-match'], '"e"');
+  assert.equal((await fetch(`${at}/12/masks/paths/0/1?genesis=ab`)).status, 200);
+  assert.equal(seenHttp.at(-1)!.url, '/preview/shielded/12/masks/paths/0/1?genesis=ab');
+  const octets = { 'content-type': 'application/octet-stream' };
+  const read = await fetch(`${at}/12/query/paths?genesis=ab`, { method: 'POST', headers: octets, body: new Uint8Array(BYTES) });
+  assert.deepEqual(Buffer.from(await read.arrayBuffer()), BYTES);
+  assert.equal(seenHttp.at(-1)!.body, BYTES.toString('latin1'), 'the bytes reach UmbraDB as they are');
+
+  const n = seenHttp.length;
+  for (const path of ['/12/file/commitments', '/12/masks/nullifiers/0/0', '/12/manifest', '/12/file/paths/x', '/x/file/paths']) assert.equal((await fetch(`${at}${path}`)).status, 404, path);
+  assert.equal((await fetch(`${at}/12/query/commitments`, { method: 'POST', headers: octets, body: '{}' })).status, 404);
+  assert.equal((await fetch(`${at}/12/query/paths`)).status, 405);
+  assert.equal((await fetch(`${at}/12/file/paths`, { method: 'POST', headers: octets, body: '{}' })).status, 405);
+  assert.equal((await fetch(`${at}/12/query/paths`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 415);
+  assert.equal((await fetch(`${at}/12/query/paths`, { method: 'POST', headers: { ...octets, origin: 'https://evil.example' }, body: '{}' })).status, 403);
   assert.equal(seenHttp.length, n, 'nothing else reached UmbraDB');
 });
 
@@ -363,49 +359,9 @@ test('an UmbraDB is required: without PAGE_HOST_UMBRADB_URL or PAGE_HOST_TEE_* t
   assert.equal(run.stdout, '', 'the host did not start');
 });
 
-test('joins an indexer subscription to the upstream, key added upstream only', async () => {
-  const before = host.counts.indexerWs;
-  const ws = new WebSocket(`${host.origin().replace('http', 'ws')}/indexer/ws`, 'graphql-transport-ws');
-  const reply = await new Promise<string>((resolve, reject) => {
-    ws.addEventListener('open', () => ws.send('hello'));
-    ws.addEventListener('message', (e) => resolve(String(e.data)));
-    ws.addEventListener('error', () => reject(new Error('socket error')));
-  });
-  assert.equal(reply, 'echo:hello');
-  assert.equal(ws.protocol, 'graphql-transport-ws');
-  ws.close();
-  const seen = seenWs.at(-1)!;
-  assert.equal(seen.url, `/api/v0/ws?project_id=${KEY}`);
-  assert.equal(seen.headers['sec-websocket-protocol'], 'graphql-transport-ws');
-  assert.equal(seen.headers.origin, undefined);
-  assert.equal(host.counts.indexerWs, before + 1);
-});
-
-test('refuses a cross-origin or misplaced subscription before contacting the upstream', async () => {
-  const n = seenWs.length;
-  const upgrade = (path: string, origin: string) => new Promise<number>((resolve, reject) => {
-    const req = request(`${host.origin()}${path}`, {
-      headers: {
-        connection: 'Upgrade', upgrade: 'websocket', origin,
-        'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', 'sec-websocket-version': '13',
-      },
-    });
-    req.on('response', (res) => {
-      res.resume();
-      resolve(res.statusCode!);
-    });
-    req.on('upgrade', () => resolve(101));
-    req.on('error', reject);
-    req.end();
-  });
-  assert.equal(await upgrade('/indexer/ws', 'https://evil.example'), 403);
-  assert.equal(await upgrade('/elsewhere', host.origin()), 404);
-  assert.equal(seenWs.length, n);
-});
-
 /** A host with `env` added to the minimal settings (an UmbraDB unless `env` names a TEE one); `work` gets its origin. */
 async function withHost(env: Record<string, string>, work: (origin: string) => Promise<void>): Promise<void> {
-  const umbra = Object.keys(env).some((k) => k.startsWith('PAGE_HOST_TEE_')) ? {} : UMBRA;
+  const umbra = env.PAGE_HOST_UMBRADB_URL || Object.keys(env).some((k) => k.startsWith('PAGE_HOST_TEE_')) ? {} : UMBRA;
   const c = loadConfig({ PASSPORT_DIR: passport, PAGE_HOST_PORT: '0', PAGE_HOST_DIST: dist, ...umbra, ...env });
   const h = createPageHost(c, () => {});
   await listen(h, c);
@@ -429,21 +385,21 @@ function statusOf(origin: string, path: string, method: string, headers: Record<
 }
 
 test('behind a proxy: the public origin\'s Host and Origin are the host\'s own; another name or origin is still refused', async () => {
-  const env = { PAGE_HOST_INDEXER_HTTP: `http://127.0.0.1:${upstreamPort}/api/v0`, PAGE_HOST_PUBLIC_ORIGIN: 'https://evm-demo.example/' };
+  const env = { PAGE_HOST_UMBRADB_URL: `http://127.0.0.1:${upstreamPort}`, PAGE_HOST_PUBLIC_ORIGIN: 'https://evm-demo.example/' };
   await withHost(env, async (origin) => {
     const json = { 'content-type': 'application/json' };
     const pub = { host: 'evm-demo.example' };
     const n = seenHttp.length;
     assert.equal(await statusOf(origin, '/', 'GET', pub), 200, 'the page, by its public name');
-    assert.equal(await statusOf(origin, '/indexer', 'POST', { ...json, ...pub, origin: 'https://evm-demo.example' }, '{}'), 200);
-    assert.equal(seenHttp.length, n + 1, 'the indexer request reached the upstream');
-    assert.equal(await statusOf(origin, '/indexer', 'POST', { ...json, ...pub, origin: 'http://evm-demo.example' }, '{}'), 403, 'not over http');
-    assert.equal(await statusOf(origin, '/indexer', 'POST', { ...json, ...pub, origin: 'https://evil.example' }, '{}'), 403);
-    assert.equal(await statusOf(origin, '/indexer', 'POST', { ...json, ...pub, origin }, '{}'), 403, 'the loopback origin with the public Host');
+    assert.equal(await statusOf(origin, '/umbradb/holdings', 'POST', { ...json, ...pub, origin: 'https://evm-demo.example' }, '{}'), 200);
+    assert.equal(seenHttp.length, n + 1, 'the holdings request reached the upstream');
+    assert.equal(await statusOf(origin, '/umbradb/holdings', 'POST', { ...json, ...pub, origin: 'http://evm-demo.example' }, '{}'), 403, 'not over http');
+    assert.equal(await statusOf(origin, '/umbradb/holdings', 'POST', { ...json, ...pub, origin: 'https://evil.example' }, '{}'), 403);
+    assert.equal(await statusOf(origin, '/umbradb/holdings', 'POST', { ...json, ...pub, origin }, '{}'), 403, 'the loopback origin with the public Host');
     assert.equal(await statusOf(origin, '/', 'GET', { host: 'evil.example' }), 421);
     assert.equal(await statusOf(origin, '/', 'GET', { host: 'evm-demo.example:8443' }), 421, 'another port is another host');
     // The loopback name still works, with its own origin.
-    assert.equal(await statusOf(origin, '/indexer', 'POST', { ...json, origin }, '{}'), 200);
+    assert.equal(await statusOf(origin, '/umbradb/holdings', 'POST', { ...json, origin }, '{}'), 200);
     assert.equal(seenHttp.length, n + 2, 'only the accepted requests reached the upstream');
   });
 });
@@ -493,7 +449,7 @@ test('page settings: {} when none is set; all three, or only those given, as JSO
   });
 });
 
-test('page settings: a bad value, or a setting under its old name, stops the host at start, naming the setting', () => {
+test('page settings: a bad value, or a setting of an earlier version, stops the host at start, naming the setting', () => {
   const bad: [Record<string, string>, RegExp][] = [
     [{ PAGE_HOST_RELAY: '127.0.0.1:21002' }, /^page host: PAGE_HOST_RELAY is not a URL$/m],
     [{ PAGE_HOST_NETWORK: 'Preprod!' }, /^page host: PAGE_HOST_NETWORK must be 1 to 32 lower-case letters/m],
@@ -502,6 +458,8 @@ test('page settings: a bad value, or a setting under its old name, stops the hos
     [{ PAGE_HOST_RELAY: 'http://127.0.0.1:1/?token=x' }, /^page host: PAGE_HOST_RELAY must not carry credentials, a query/m],
     [{ PAGE_HOST_TEST_RELAY: 'http://127.0.0.1:21002' }, /^page host: PAGE_HOST_TEST_RELAY is now PAGE_HOST_RELAY$/m],
     [{ PAGE_HOST_TEST_UMBRA: 'http://127.0.0.1:21003' }, /^page host: PAGE_HOST_TEST_UMBRA is no longer used/m],
+    [{ PAGE_HOST_INDEXER_HTTP: 'https://indexer.example' }, /^page host: PAGE_HOST_INDEXER_HTTP is no longer used: the page reads the chain from UmbraDB alone$/m],
+    [{ PAGE_HOST_BLOCKFROST_PROJECT_ID: 'standinProjectKey' }, /^page host: PAGE_HOST_BLOCKFROST_PROJECT_ID is no longer used: [^\n]*alone$/m],
   ];
   const main = fileURLToPath(new URL('../src/main.ts', import.meta.url));
   for (const [env, message] of bad) {
@@ -517,19 +475,6 @@ test('page settings: a bad value, or a setting under its old name, stops the hos
   }
 });
 
-test('page settings never carry the project id or anything from the env file', async () => {
-  const envFile = join(root, 'secrets-with-page-settings.env');
-  writeFileSync(envFile, `PAGE_HOST_BLOCKFROST_PROJECT_ID=${KEY}\nPAGE_HOST_RELAY=http://127.0.0.1:20002\nRELAY_TOKEN=tokenFromTheFile\n`);
-  await withHost({ PAGE_HOST_SECRETS_ENV_FILE: envFile }, async (origin) => {
-    assert.deepEqual(await (await fetch(`${origin}/host/config`)).json(), {}, 'nothing is read from the env file');
-  });
-  await withHost({ PAGE_HOST_SECRETS_ENV_FILE: envFile, ...PAGE_SETTINGS }, async (origin) => {
-    const body = await (await fetch(`${origin}/host/config`)).text();
-    assert.deepEqual(Object.keys(JSON.parse(body)).sort(), ['networkId', 'proofServer', 'relayUrl']);
-    for (const needle of [KEY, 'tokenFromTheFile', '20002']) assert.ok(!body.includes(needle), 'no value from the env file');
-  });
-});
-
 const APP_ID = 'ab'.repeat(32);
 const REG_ID = 'cd'.repeat(32);
 const TEE = () => ({
@@ -537,6 +482,7 @@ const TEE = () => ({
   PAGE_HOST_TEE_WARDEN_URL: `http://127.0.0.1:${upstreamPort}/warden/`,
   PAGE_HOST_TEE_APPLICATION_ID: `0x${APP_ID.toUpperCase()}`,
   PAGE_HOST_TEE_REGISTRATION_ID: REG_ID,
+  PAGE_HOST_UMBRADB_PATHS_URL: `http://127.0.0.1:${upstreamPort}/plain`,
 });
 
 test('attested UmbraDB: the relay forwards each AKX and Warden route to its upstream, the body as it is', async () => {
@@ -568,6 +514,17 @@ test('attested UmbraDB: the relay forwards each AKX and Warden route to its upst
       assert.equal(seen.url, upstreamPath, path);
       if (body) assert.deepEqual(await res.json(), { data: { echo: body } });
     }
+  });
+});
+
+test('beside an attested UmbraDB, the plain one serves the Merkle paths alone: no chain read, no holdings', async () => {
+  await withHost(TEE(), async (origin) => {
+    assert.equal((await fetch(`${origin}/umbradb/shielded/12/file/paths`)).status, 200);
+    assert.equal(seenHttp.at(-1)!.url, '/plain/shielded/12/file/paths');
+    const n = seenHttp.length;
+    assert.equal((await fetch(`${origin}/umbradb/chain/head`)).status, 404);
+    assert.equal((await fetch(`${origin}/umbradb/holdings`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 404);
+    assert.equal(seenHttp.length, n, 'nothing else reached it');
   });
 });
 
@@ -610,6 +567,8 @@ test('attested UmbraDB settings: all or none, https or loopback, 64 hex ids (the
     [{ ...tee, PAGE_HOST_TEE_REGISTRATION_ID: 'cd'.repeat(31) }, /PAGE_HOST_TEE_REGISTRATION_ID must be 64 hex digits/],
     [{ ...tee, PAGE_HOST_TEE_REGISTRATION_ID: `preview:${REG_ID}` }, /PAGE_HOST_TEE_REGISTRATION_ID must be 64 hex digits/],
     [{ ...tee, PAGE_HOST_UMBRADB_URL: 'https://umbradb.example' }, /not both/],
+    [{ ...tee, PAGE_HOST_UMBRADB_PATHS_URL: '' }, /set PAGE_HOST_UMBRADB_PATHS_URL too/],
+    [{ ...UMBRA, PAGE_HOST_UMBRADB_PATHS_URL: 'https://umbradb.example' }, /goes with PAGE_HOST_TEE_\* only/],
   ];
   for (const [env, message] of bad) assert.throws(() => loadConfig({ ...base, ...env }), (e: Error) => e instanceof ConfigError && message.test(e.message), message.source);
 });

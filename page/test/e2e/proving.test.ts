@@ -15,9 +15,10 @@
 //   E2E_RELAY_URL          the relay
 //   E2E_PROOF_SERVER       the user's proof server (default http://localhost:6300)
 //   E2E_NETWORK            the network id (default undeployed)
-//   PAGE_HOST_PORT, PAGE_HOST_INDEXER_HTTP, PAGE_HOST_INDEXER_WS, PAGE_HOST_SECRETS_ENV_FILE  passed to the page's
-//                          host (a fixed port gives the origin the relay's RELAY_CORS_ORIGINS must list)
-//   PAGE_HOST_UMBRADB_URL, or PAGE_HOST_TEE_*  the network's UmbraDB, passed to the page's host (required)
+//   PAGE_HOST_PORT         passed to the page's host (a fixed port gives the origin the relay's RELAY_CORS_ORIGINS
+//                          must list)
+//   PAGE_HOST_UMBRADB_URL, or PAGE_HOST_TEE_* with PAGE_HOST_UMBRADB_PATHS_URL  the network's UmbraDB, passed to the
+//                          page's host (required)
 //   E2E_DEPOSIT_BUNDLE     the bundled deposit script (test/deposit/build.mjs); its DEPOSIT_* settings come from this
 //                          environment
 //   E2E_DEPOSIT_TOKEN      the shielded token type the depositing wallet deposits (64 hex)
@@ -31,7 +32,7 @@ import { dirname } from 'node:path';
 import { after, before, test } from 'node:test';
 
 import { StubWallet } from '../evm-stub.ts';
-import { dumpStorage, fullValue, hits, liveUmbradb, mostInWindow, openPage, opOutcome, records, secretNeedles, startHost, upstreamStarts, waitForFullValue, type OpenPage, type RunningHost } from './harness.ts';
+import { dumpStorage, fullValue, hits, liveUmbradb, openPage, opOutcome, records, secretNeedles, startHost, umbradbRequests, waitForFullValue, type OpenPage, type RunningHost } from './harness.ts';
 
 const enabled = process.env.E2E_PROVING === '1';
 const skip = !enabled && 'set E2E_PROVING=1';
@@ -50,21 +51,14 @@ const opened: OpenPage[] = [];
 before(async () => {
   if (!enabled) return;
   const pass: Record<string, string> = {};
-  for (const k of ['PAGE_HOST_PORT', 'PAGE_HOST_INDEXER_HTTP', 'PAGE_HOST_INDEXER_WS', 'PAGE_HOST_SECRETS_ENV_FILE', 'PAGE_HOST_BLOCKFROST_PROJECT_ID']) {
-    if (process.env[k]?.trim()) pass[k] = process.env[k]!.trim();
-  }
+  if (process.env.PAGE_HOST_PORT?.trim()) pass.PAGE_HOST_PORT = process.env.PAGE_HOST_PORT.trim();
   host = await startHost({ ...pass, ...liveUmbradb() });
 });
 after(async () => {
   if (!enabled) return;
   await Promise.all(opened.map((o) => o.close().catch(() => undefined)));
   await host.close();
-  evidence.indexerRequests = {
-    http: host.host.counts.indexerHttp,
-    ws: host.host.counts.indexerWs,
-    failed: host.host.counts.indexerFailed,
-    mostInOneSecond: mostInWindow(upstreamStarts(host)),
-  };
+  evidence.umbradbRequests = umbradbRequests(host);
   if (process.env.E2E_EVIDENCE_FILE) writeFileSync(process.env.E2E_EVIDENCE_FILE, `${JSON.stringify(evidence, null, 2)}\n`);
 });
 
@@ -78,8 +72,22 @@ const settings = () => ({
 async function open(stub: StubWallet): Promise<OpenPage> {
   const o = await openPage(host.url, stub, settings());
   opened.push(o);
+  const taken: Record<string, number> = {};
+  accepted.set(o, taken);
+  o.context.on('response', (res) => {
+    if (res.request().method() !== 'POST' || !res.url().startsWith(settings().relayUrl) || !res.ok()) return;
+    const { pathname } = new URL(res.url());
+    taken[pathname] = (taken[pathname] ?? 0) + 1;
+  });
   return o;
 }
+
+/**
+ * What the relay accepted, by page and route. It is not the count of requests: the relay refuses one (503) while its
+ * wallet is not synced, which on a live network can follow any block, and the page sends it again.
+ */
+const accepted = new WeakMap<OpenPage, Record<string, number>>();
+const relayAccepted = (o: OpenPage, path: string) => accepted.get(o)?.[path] ?? 0;
 
 const relayCalls = (o: OpenPage, path: string) =>
   o.requests.filter((r) => r.method === 'POST' && r.url.startsWith(settings().relayUrl) && new URL(r.url).pathname === path).length;
@@ -127,8 +135,8 @@ test('story 1 scenario 1: a new account, 15 transactions through the relay; scen
   assert.equal(out.state, 'done', out.error);
   assert.equal(stub.count('personal_sign'), 2);
   assert.equal(stub.count('eth_signTypedData_v4'), 0);
-  assert.equal(relayCalls(o, '/submit'), CREATION_TXS);
-  assert.equal(relayCalls(o, '/balance'), CREATION_TXS);
+  assert.equal(relayAccepted(o, '/submit'), CREATION_TXS);
+  assert.equal(relayAccepted(o, '/balance'), CREATION_TXS);
   assert.match((await o.page.textContent('#opSummary')) ?? '', new RegExp(`deployed: ${CREATION_TXS} transactions accepted`));
   const address = await fullValue(o.page, '#acct');
   assert.match(address, /^[0-9a-f]{64}$/);
@@ -140,7 +148,7 @@ test('story 1 scenario 1: a new account, 15 transactions through the relay; scen
   // The maintenance key is deleted once the last wave has retired the authority.
   const idb = (JSON.parse(await dumpStorage(o.page)) as { idb: Record<string, Record<string, unknown[]>> }).idb[`umbra-evm:${stub.address}`]!;
   assert.deepEqual(idb['signing-keys'], [], 'no signing key left');
-  evidence.creation = { seconds: Math.round((Date.now() - started) / 1000), submits: relayCalls(o, '/submit'), proofs: proofCalls(o) };
+  evidence.creation = { seconds: Math.round((Date.now() - started) / 1000), submits: relayAccepted(o, '/submit'), proofs: proofCalls(o) };
 
   // Scenario 4: the page opened again shows the account without deploying or signing.
   const submits = relayCalls(o, '/submit');
@@ -263,16 +271,16 @@ test('story 1 scenario 3: a deployment stopped after 3 transactions is described
     await o.page.waitForFunction(() => !document.getElementById('startErr')!.hidden, undefined, { timeout: 120_000 });
     assert.match((await o.page.textContent('#startErr')) ?? '', new RegExp(`An earlier attempt stopped after 3 of ${CREATION_TXS} transactions \\(contract ${first.address!.slice(0, 6)}\\.\\.\\.${first.address!.slice(-6)}\\)`));
 
-    const before = relayCalls(o, '/submit');
+    const before = relayAccepted(o, '/submit');
     await o.page.click('#create');
     const out = await outcomeOf(o, 'Creating your Midnight account');
     assert.equal(out.state, 'done', out.error);
-    assert.equal(relayCalls(o, '/submit') - before, CREATION_TXS);
+    assert.equal(relayAccepted(o, '/submit') - before, CREATION_TXS);
     const address = await fullValue(o.page, '#acct');
     assert.notEqual(address, first.address);
     const rec = await records(o.page, stub.address);
     assert.ok(JSON.stringify(rec['earlier-attempts']).includes(first.address!), 'the earlier attempt is kept');
-    evidence.stoppedThenNew = { firstSubmitted: first.submitted.length, newAccountSubmits: relayCalls(o, '/submit') - before };
+    evidence.stoppedThenNew = { firstSubmitted: first.submitted.length, newAccountSubmits: relayAccepted(o, '/submit') - before };
   } finally {
     await o.close();
   }

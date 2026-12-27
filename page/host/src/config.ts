@@ -1,14 +1,13 @@
-// The page host's settings, from the environment. The Blockfrost project id is the host's own
-// (PAGE_HOST_BLOCKFROST_PROJECT_ID), read from the environment or from an env file; it is added to upstream indexer
-// requests only and never appears in a log, an answer or an error. The page's settings (PAGE_HOST_PROOF_SERVER,
-// PAGE_HOST_RELAY, PAGE_HOST_NETWORK) are the site's values for the page, which it uses unless the user changes them;
-// they never hold a token or anything from the env file.
-// PAGE_HOST_UMBRADB_URL is the UmbraDB whose holdings and chain routes the host forwards to. PAGE_HOST_TEE_* name an
-// UmbraDB in a Veritee TEE instead: the page verifies its attestation and reaches it over the attested channel, and the
-// host only relays (those hosts answer no browser origin). The two are exclusive, so the page never falls back from the
-// attested UmbraDB to an unattested one. One of them is required: the page reads its accounts' coins from UmbraDB.
+// The page host's settings, from the environment; none is a secret. The page's settings (PAGE_HOST_PROOF_SERVER,
+// PAGE_HOST_RELAY, PAGE_HOST_NETWORK) are the site's values for the page, which it uses unless the user changes them.
+// PAGE_HOST_UMBRADB_URL is the UmbraDB the host forwards the page's reads to: all the page knows of the chain comes
+// from it. PAGE_HOST_TEE_* name an UmbraDB in a Veritee TEE instead: the page verifies its attestation and reaches it
+// over the attested channel, and the host only relays (those hosts answer no browser origin). The two are exclusive, so
+// the page never falls back from the attested UmbraDB to an unattested one. One of them is required.
+// The attested channel does not carry the routes of the coin commitment tree (`/shielded`), which a withdrawal reads
+// its coin's Merkle path from: PAGE_HOST_UMBRADB_PATHS_URL names a plain UmbraDB of the same network for those alone.
+// They are public data, the page checks what they answer, and no key goes to them.
 
-import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -32,14 +31,10 @@ export interface HostConfig {
   circuitDir: string;
   /** `<UmbraCft build>/contract/managed`: keys, zkir, compiler; unset when the host serves no token build. */
   cftCircuitDir: string | undefined;
-  /** The upstream GraphQL endpoint, without a key. */
-  indexerHttp: URL;
-  /** The upstream GraphQL subscription endpoint, without a key. */
-  indexerWs: URL;
-  /** The host's Blockfrost project id, if the upstream needs one. */
-  projectId: string | undefined;
   /** UmbraDB's base URL (its `/holdings` and `/evm-rpc` routes are under it), without a trailing slash; unset when none is forwarded to. */
   umbradbUrl: URL | undefined;
+  /** The UmbraDB whose `/shielded` routes are forwarded: `umbradbUrl`, or the one named beside an UmbraDB in a TEE. */
+  umbradbPathsUrl: URL;
   /** An UmbraDB in a Veritee TEE, reached over its attested channel; unset when none is set. */
   tee: TeeConfig | undefined;
   /** The site's values for the page's settings, as `GET /host/config` gives them: only those set. */
@@ -75,23 +70,7 @@ export interface PageSettings {
 
 type Env = Record<string, string | undefined>;
 
-export const DEFAULT_INDEXER_HTTP = 'https://midnight-preprod.blockfrost.io/api/v0';
 const PAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-/** KEY=value lines; `export`, comments, blank lines and matching quotes allowed. */
-export function parseEnvFile(text: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === '' || line.startsWith('#')) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (!m) continue;
-    let value = m[2]!;
-    if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.at(-1) === value[0]) value = value.slice(1, -1);
-    out.set(m[1]!, value);
-  }
-  return out;
-}
 
 export function isLoopback(address: string): boolean {
   return address === '::1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(address);
@@ -105,9 +84,6 @@ function upstreamUrl(name: string, value: string, protocols: string[]): URL {
     throw new ConfigError(`${name} is not a URL`);
   }
   if (!protocols.includes(u.protocol)) throw new ConfigError(`${name} must be a ${protocols.join(' or ')} URL`);
-  if (u.searchParams.has('project_id')) {
-    throw new ConfigError(`${name} must not carry a project_id: the host reads its key from PAGE_HOST_BLOCKFROST_PROJECT_ID`);
-  }
   if (u.username || u.password || u.hash) throw new ConfigError(`${name} must not carry credentials or a fragment`);
   return u;
 }
@@ -126,21 +102,28 @@ function pageUrl(name: string, value: string): string {
   return v;
 }
 
-/** The names these settings had when they were a test stack's values for a Config button. */
-const RENAMED = [
-  ['PAGE_HOST_TEST_PROOF_SERVER', 'PAGE_HOST_PROOF_SERVER'],
-  ['PAGE_HOST_TEST_RELAY', 'PAGE_HOST_RELAY'],
-  ['PAGE_HOST_TEST_NETWORK', 'PAGE_HOST_NETWORK'],
-  ['PAGE_HOST_TEST_UMBRA', undefined],
-] as const;
+const NO_INDEXER = 'the page reads the chain from UmbraDB alone';
+/** Settings of earlier versions: their new name, or why there is none. */
+const OLD_SETTINGS: Record<string, { now: string } | { gone: string }> = {
+  PAGE_HOST_TEST_PROOF_SERVER: { now: 'PAGE_HOST_PROOF_SERVER' },
+  PAGE_HOST_TEST_RELAY: { now: 'PAGE_HOST_RELAY' },
+  PAGE_HOST_TEST_NETWORK: { now: 'PAGE_HOST_NETWORK' },
+  PAGE_HOST_TEST_UMBRA: { gone: 'the page has no mock UmbraDB' },
+  PAGE_HOST_INDEXER_HTTP: { gone: NO_INDEXER },
+  PAGE_HOST_INDEXER_WS: { gone: NO_INDEXER },
+  PAGE_HOST_BLOCKFROST_PROJECT_ID: { gone: NO_INDEXER },
+  PAGE_HOST_SECRETS_ENV_FILE: { gone: 'the host has no secret to read' },
+};
+
+/** Stops a host started with a setting that would do nothing. */
+function refuseOldSettings(env: Env): void {
+  for (const [name, old] of Object.entries(OLD_SETTINGS)) {
+    if (env[name]?.trim()) throw new ConfigError('now' in old ? `${name} is now ${old.now}` : `${name} is no longer used: ${old.gone}`);
+  }
+}
 
 /** PAGE_HOST_PROOF_SERVER, PAGE_HOST_RELAY, PAGE_HOST_NETWORK: each optional; a bad value stops the host with its name. */
 function loadPageSettings(env: Env): PageSettings {
-  for (const [old, now] of RENAMED) {
-    if (env[old]?.trim()) {
-      throw new ConfigError(now ? `${old} is now ${now}` : `${old} is no longer used: the page has no mock UmbraDB`);
-    }
-  }
   const values: PageSettings = {};
   const urls = [['PAGE_HOST_PROOF_SERVER', 'proofServer'], ['PAGE_HOST_RELAY', 'relayUrl']] as const;
   for (const [name, key] of urls) {
@@ -214,7 +197,17 @@ function loadPublicOrigin(env: Env): URL | undefined {
   return u;
 }
 
+/** An UmbraDB's base URL, without a trailing slash or a query; undefined when `name` is not set. */
+function loadUmbradbUrl(env: Env, name: string): URL | undefined {
+  const text = env[name]?.trim();
+  if (!text) return undefined;
+  const u = upstreamUrl(name, text.replace(/\/+$/, ''), ['http:', 'https:']);
+  if (u.search) throw new ConfigError(`${name} must not carry a query`);
+  return u;
+}
+
 export function loadConfig(env: Env = process.env): HostConfig {
+  refuseOldSettings(env);
   const address = env.PAGE_HOST_ADDRESS?.trim() || '127.0.0.1';
   if (!isLoopback(address)) throw new ConfigError('PAGE_HOST_ADDRESS must be a loopback address (127.x.x.x or ::1)');
   const publicOrigin = loadPublicOrigin(env);
@@ -228,37 +221,17 @@ export function loadConfig(env: Env = process.env): HostConfig {
   const cftDir = env.CFT_DIR?.trim();
   const cftCircuitDir = cftDir ? join(resolve(cftDir), 'contract', 'managed') : undefined;
 
-  const indexerHttp = upstreamUrl('PAGE_HOST_INDEXER_HTTP', env.PAGE_HOST_INDEXER_HTTP?.trim() || DEFAULT_INDEXER_HTTP, ['http:', 'https:']);
-  const wsDefault = new URL(indexerHttp);
-  wsDefault.protocol = indexerHttp.protocol === 'https:' ? 'wss:' : 'ws:';
-  wsDefault.pathname = `${wsDefault.pathname.replace(/\/$/, '')}/ws`;
-  const indexerWs = upstreamUrl('PAGE_HOST_INDEXER_WS', env.PAGE_HOST_INDEXER_WS?.trim() || wsDefault.href, ['ws:', 'wss:']);
-
-  let envFile: Map<string, string> | undefined;
-  const envFilePath = env.PAGE_HOST_SECRETS_ENV_FILE?.trim();
-  if (envFilePath) {
-    try {
-      envFile = parseEnvFile(readFileSync(envFilePath, 'utf8'));
-    } catch {
-      throw new ConfigError('PAGE_HOST_SECRETS_ENV_FILE cannot be read');
-    }
-  }
-  const projectId = env.PAGE_HOST_BLOCKFROST_PROJECT_ID?.trim() || envFile?.get('PAGE_HOST_BLOCKFROST_PROJECT_ID')?.trim() || undefined;
-  if (projectId !== undefined && !/^[A-Za-z0-9_-]{8,}$/.test(projectId)) {
-    throw new ConfigError('PAGE_HOST_BLOCKFROST_PROJECT_ID must be at least 8 letters, digits, "-" or "_"');
-  }
-
-  const umbradbText = env.PAGE_HOST_UMBRADB_URL?.trim();
-  let umbradbUrl: URL | undefined;
-  if (umbradbText) {
-    umbradbUrl = upstreamUrl('PAGE_HOST_UMBRADB_URL', umbradbText.replace(/\/+$/, ''), ['http:', 'https:']);
-    if (umbradbUrl.search) throw new ConfigError('PAGE_HOST_UMBRADB_URL must not carry a query');
-  }
-
+  const umbradbUrl = loadUmbradbUrl(env, 'PAGE_HOST_UMBRADB_URL');
+  const pathsUrl = loadUmbradbUrl(env, 'PAGE_HOST_UMBRADB_PATHS_URL');
   const tee = loadTee(env);
   if (tee && umbradbUrl) throw new ConfigError('Set PAGE_HOST_UMBRADB_URL or PAGE_HOST_TEE_*, not both: the page reaches one UmbraDB');
   if (!tee && !umbradbUrl) {
-    throw new ConfigError('An UmbraDB is required: set PAGE_HOST_UMBRADB_URL, or PAGE_HOST_TEE_* for one in a TEE. The page reads its accounts\' coins from it');
+    throw new ConfigError('An UmbraDB is required: set PAGE_HOST_UMBRADB_URL, or PAGE_HOST_TEE_* for one in a TEE. The page reads the chain from it');
+  }
+  if (umbradbUrl && pathsUrl) throw new ConfigError('PAGE_HOST_UMBRADB_PATHS_URL goes with PAGE_HOST_TEE_* only: PAGE_HOST_UMBRADB_URL serves the Merkle paths too');
+  const umbradbPathsUrl = umbradbUrl ?? pathsUrl;
+  if (!umbradbPathsUrl) {
+    throw new ConfigError('With PAGE_HOST_TEE_*, set PAGE_HOST_UMBRADB_PATHS_URL too: a plain UmbraDB of the same network, for the Merkle path of a coin to withdraw, which the attested channel does not carry');
   }
 
   return {
@@ -268,10 +241,8 @@ export function loadConfig(env: Env = process.env): HostConfig {
     distDir: resolve(env.PAGE_HOST_DIST?.trim() || join(PAGE_DIR, 'dist')),
     circuitDir,
     cftCircuitDir,
-    indexerHttp,
-    indexerWs,
-    projectId,
     umbradbUrl,
+    umbradbPathsUrl,
     tee,
     pageSettings: loadPageSettings(env),
   };

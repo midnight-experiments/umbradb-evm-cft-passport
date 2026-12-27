@@ -7,45 +7,37 @@
 // The client has no wallet: every transaction is balanced and submitted by the relay (page/src/relay-provider.ts);
 // the activation's circuit is proved by the "user's" proof server given on the command line.
 //
-// Bundled with esbuild by helpers/driver.ts (`passportBundle`: `@passport` is <passport>/contract, packages external)
-// into a directory whose node_modules is Passport's own, so this driver, Passport's client and its compiled contract
-// share one copy of every package. Prints one line
+// Bundled with esbuild by helpers/driver.ts (`passportBundle`, packages external) into a directory whose node_modules is
+// the page's own, so this driver, the page's Passport client, the compiled contract and the UmbraDB provider share one
+// copy of every package. Prints one line
 // `RESULT {json}`; a run that stops part way prints `PARTIAL {json}` (the transactions accepted so far, the step it
 // stopped in and the error) and exits 1.
 //
 // `networkId` (default `undeployed`) names the network for midnight-js and for the device's blind. With `evmKeyFile`,
 // the software key is read from that file (32 bytes, hex), or generated and written there (mode 600) when the file
-// does not exist. The relay's token is `token` or the environment's RELAY_BEARER_TOKEN; an indexer that needs a key
-// gets it from INDEXER_PROJECT_ID (see helpers/keyed-indexer.ts). With `maxLoad`, each proof waits until the host's
+// does not exist. The relay's token is `token` or the environment's RELAY_BEARER_TOKEN. With `maxLoad`, each proof waits until the host's
 // five-minute load average is below it (stack.ts `gateProofsOnLoad`); the waits are reported as `loadWaits`.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import * as ledger from '@midnightntwrk/ledger-v9';
 
-import { CustodyAccount } from '@passport/src/wallet/account.ts';
-import { Contract, ledger as accountLedger } from '@passport/src/wallet/contract.ts';
-import { generateEncKeyPair } from '@passport/src/wallet/inbox.ts';
-import { EvmK256Device, SoftwareEvmWallet } from '@passport/src/wallet/signer-evm-k256.ts';
-import { makeWitnesses } from '@passport/src/wallet/witnesses.ts';
+import { CustodyAccount } from '../../../vendor/passport/src/wallet/account.js';
+import { Contract, ledger as accountLedger } from '../../../vendor/passport/src/wallet/contract.js';
+import { generateEncKeyPair } from '../../../vendor/passport/src/wallet/inbox.js';
+import { EvmK256Device, SoftwareEvmWallet } from '../../../vendor/passport/src/wallet/signer-evm-k256.js';
+import { makeWitnesses } from '../../../vendor/passport/src/wallet/witnesses.js';
 
 import { relayClient } from '../../../src/relay-provider.ts';
-import { keyedIndexer } from '../helpers/keyed-indexer.ts';
+import { declaredIn } from '../helpers/fees.ts';
 import { memoryPrivateStateProvider } from '../helpers/memory-private-state.ts';
 import { contractState, gateProofsOnLoad, passportProviders, stack } from './stack.ts';
-
-// As Passport's src/node/wallet.ts: fresh sockets per indexer request, and `ws` for GraphQL subscriptions.
-const cjsRequire = createRequire(import.meta.url);
-const http = cjsRequire('node:http') as typeof import('node:http');
-http.globalAgent = new http.Agent({ keepAlive: false });
 
 const args = JSON.parse(process.argv[2]!) as {
   relayUrl: string;
   token?: string;
-  indexerHttp: string;
-  indexerWs: string;
+  umbradbUrl: string;
   userProofServer: string;
   passportDir: string;
   networkId?: string;
@@ -54,11 +46,8 @@ const args = JSON.parse(process.argv[2]!) as {
   maxLoad?: number;
 };
 const networkId = args.networkId ?? 'undeployed';
-const indexer = keyedIndexer(args.indexerHttp, args.indexerWs);
-(globalThis as { WebSocket?: unknown }).WebSocket = indexer.WebSocket;
 
-const managed = `${args.passportDir}/contract/contracts/managed`;
-const accountZk = `${managed}/account`;
+const accountZk = `${args.passportDir}/contract/contracts/managed/account`;
 
 interface TxRecord {
   index: number;
@@ -67,7 +56,11 @@ interface TxRecord {
   ttlLeftAfterBalanceMs: number;
   submitMs: number;
   txId: string;
+  /** Of the bytes the relay answered. */
   txHash: string;
+  /** What the DUST spends in those bytes declare as their fee. */
+  declaredFeeSpecks: string;
+  dustSpends: number;
 }
 
 const relay = { url: args.relayUrl, token: args.token ?? (process.env.RELAY_BEARER_TOKEN?.trim() || undefined) };
@@ -83,8 +76,7 @@ const clientKeys = ledger.ZswapSecretKeys.fromSeed(seed);
 
 const providers: any = await passportProviders({
   networkId,
-  indexer,
-  managed,
+  umbradbUrl: args.umbradbUrl,
   accountZk,
   privateStateProvider: memoryPrivateStateProvider(),
   userProofServer: args.userProofServer,
@@ -94,12 +86,16 @@ const providers: any = await passportProviders({
     async balance(bytes, ttl) {
       const started = Date.now();
       const answer = await client.balance(bytes, ttl);
+      const declared = declaredIn(answer.tx);
+      if (declared.hash !== answer.txHash) throw new Error(`the relay named ${answer.txHash}, and answered the bytes of ${declared.hash}`);
       pending = {
         index: records.length + 1,
         balanceStartedAt: new Date(started).toISOString(),
         balanceMs: Date.now() - started,
         ttlLeftAfterBalanceMs: answer.ttl.getTime() - Date.now(),
         txHash: answer.txHash,
+        declaredFeeSpecks: declared.specks.toString(),
+        dustSpends: declared.spends,
       };
       return answer.tx;
     },
@@ -172,7 +168,6 @@ try {
     refusals,
     loadWaits,
     unsubmitted: pending ?? null,
-    indexerRequests: indexer.counts,
   };
   process.stdout.write(`PARTIAL ${JSON.stringify(partial)}\n`);
   process.exit(1);
@@ -215,7 +210,6 @@ const result = {
     operations: safe(() => state.operations().length),
     deviceEntryAtCounter0: safe(() => Boolean(l.devices.member(device.entryAt(account.addressBytes, l.device_epoch, 0n)))),
   },
-  indexerRequests: indexer.counts,
 };
 process.stdout.write(`RESULT ${JSON.stringify(result)}\n`);
 process.exit(0);

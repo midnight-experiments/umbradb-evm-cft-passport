@@ -49,10 +49,9 @@ On the computer that runs the services:
 - The deposit wallet, for story 2: a Preprod wallet with DUST for its own fee and at least 5 units of a shielded token.
   It is not the relay's wallet.
 - A Midnight Preprod node's WebSocket URL. The deposit submits through it.
-- A Blockfrost project id for Midnight Preprod, for the page's host. The deposit uses it too.
 - An UmbraDB synced on Preprod: an attested one in a Veritee TEE (the preprod deployment in the `UMBRADB_TEE_*`
-  comment of `scripts/stack.conf.example`), or the base URL of one you run. The page reads its accounts' coins from it,
-  and story 4 shows them in MetaMask through it. `stack-start.sh` refuses to start without one.
+  comment of `scripts/stack.conf.example`) with a plain one for the Merkle paths, or the base URL of one you run. The
+  page and the deposit read the chain from it, and story 4 shows the balances in MetaMask through it. `stack-start.sh` refuses to start without one.
 
 On the computer that runs the browser:
 
@@ -63,11 +62,11 @@ On the computer that runs the browser:
 
 | Setting | Where | What it is |
 |---|---|---|
-| The secrets file | `SECRETS_FILE` in the config file | A file of `KEY=value` lines, mode 600. The scripts never read it; the page's host and the deposit read it themselves |
-| `PAGE_HOST_BLOCKFROST_PROJECT_ID` | In the secrets file | The page host's Blockfrost project id. It never reaches the browser. The deposit uses it too |
+| The secrets file | `SECRETS_FILE` in the config file | A file of `KEY=value` lines, mode 600, for the deposit only, which reads it itself |
 | The deposit wallet's mnemonic | In the secrets file, under the name in `DEPOSIT_MNEMONIC_VAR` | The wallet that makes the deposit in story 2 and pays its own fee |
 | The relay | `RELAY_URL` in the config file | The running midnight-relay that pays every fee of the page's transactions |
-| The UmbraDB | `UMBRADB_TEE_ATTESTATION_URL`, `UMBRADB_TEE_WARDEN_URL`, `UMBRADB_TEE_APPLICATION_ID`, `UMBRADB_TEE_REGISTRATION_ID`, or `UMBRADB_URL`, in the config file | Required, one or the other. The UmbraDB the page reads its accounts' coins from, and story 4's: one in a TEE, whose attestation the page verifies, or one the page's host forwards to, which nothing attests |
+| The UmbraDB | `UMBRADB_TEE_ATTESTATION_URL`, `UMBRADB_TEE_WARDEN_URL`, `UMBRADB_TEE_APPLICATION_ID`, `UMBRADB_TEE_REGISTRATION_ID`, or `UMBRADB_URL`, in the config file | Required, one or the other. The UmbraDB the page reads the chain from, and story 4's: one in a TEE, whose attestation the page verifies, or one the page's host forwards to, which nothing attests |
+| The UmbraDB for the Merkle paths | `UMBRADB_PATHS_URL` in the config file | Required with `UMBRADB_TEE_*`: a plain UmbraDB of the same network, for the Merkle path of a coin to withdraw. The deposit wallet syncs from it |
 | The ports | `PAGE_PORT`, `USER_PROOF_PORT` in the config file | Ports on 127.0.0.1. The browser uses both |
 
 In this runbook, `<CONFIG>` is the path of your config file, and `<STACK_DIR>` and the ports are the values in it.
@@ -105,29 +104,25 @@ Run these steps on the computer that runs the services.
 
    The build ends with `✓ built in` and a time. `<PAGE_DIST>` now holds `index.html`.
 
-4. Write the secrets file, readable only by you:
+4. For the deposit of story 2, write the secrets file, readable only by you:
 
    ```sh
    (umask 077 && touch <SECRETS_FILE>)
    ```
 
-   Open it in an editor and write two lines: `PAGE_HOST_BLOCKFROST_PROJECT_ID=<id>` and
-   `<the DEPOSIT_MNEMONIC_VAR name>=<the deposit wallet's mnemonic>`. Check it: `ls -l <SECRETS_FILE>` shows
-   `-rw-------`.
+   Open it in an editor and write one line: `<the DEPOSIT_MNEMONIC_VAR name>=<the deposit wallet's mnemonic>`. Check
+   it: `ls -l <SECRETS_FILE>` shows `-rw-------`.
 
-5. Optional: give the deposit wallet a synced state. Set `DEPOSIT_START_STATE` in the config to a synced
-   `wallet-state.json` of the deposit wallet (midnight-relay's format). Without one, the first deposit command syncs
-   from the network's start, which takes hours.
-
-6. Write the config file outside the repository:
+5. Write the config file outside the repository:
 
    ```sh
    cp scripts/stack.conf.example <CONFIG>
    ```
 
-   Open `<CONFIG>` and fill in every value. Its comments say what each one is. For story 4, set the four
-   `UMBRADB_TEE_*` values or `UMBRADB_URL`, not both. The TEE values in the file's comment are the umbradb-preview
-   deployment, which follows Midnight Preview: use them with `NETWORK_ID=preview` and Preview's node and indexer.
+6. Open `<CONFIG>` and fill in every value. Its comments say what each one is. For story 4, set the four
+   `UMBRADB_TEE_*` values with `UMBRADB_PATHS_URL`, or `UMBRADB_URL`, not both. The TEE values in the file's comment
+   are the umbradb-preview deployment, which follows Midnight Preview: use them with `NETWORK_ID=preview`, Preview's
+   node and a Preview `UMBRADB_PATHS_URL`.
 
 ## Start the stack
 
@@ -138,8 +133,7 @@ Run these steps on the computer that runs the services.
    ```
 
    First it checks the relay: "the relay at <RELAY_URL> answers, on preprod, and allows http://127.0.0.1:<PAGE_PORT>".
-   Then you see one line per service as it starts, then `The relay's wallet is synced:` with its DUST and shielded
-   address. Then the page's URL, "The page uses this stack's proof server, the relay at <RELAY_URL> and preprod: there
+   Then you see one line per service as it starts, then `The relay's wallet is synced:` with its DUST. Then the page's URL, "The page uses this stack's proof server, the relay at <RELAY_URL> and preprod: there
    is nothing to enter.", a line that names the UmbraDB, and the `ssh` line for layout b. It takes about a minute. If a port is in use, or the relay does not
    answer, is on another network, requires a token or does not allow the page's origin, the script says so and starts
    nothing: change `<CONFIG>`, or the relay's settings.

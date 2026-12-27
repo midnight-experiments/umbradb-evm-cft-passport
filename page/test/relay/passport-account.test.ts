@@ -10,7 +10,7 @@ import { after, before, describe, it } from 'node:test';
 
 import { passportBundle, runDriver } from './helpers/driver.ts';
 import { relayTarget, workDir } from './helpers/env.ts';
-import { dust, waitForTx } from './helpers/indexer.ts';
+import { dust, storedTx } from './helpers/umbradb.ts';
 
 const env = relayTarget();
 const passportDir = env?.passportDir ?? '';
@@ -25,6 +25,7 @@ interface DriverTx {
   submitMs: number;
   txId: string;
   txHash: string;
+  declaredFeeSpecks: string;
 }
 
 interface DriverResult {
@@ -67,8 +68,7 @@ describe('a Passport account deployed through the relay', { skip }, () => {
       {
         relayUrl: env!.relayUrl,
         token: env!.token,
-        indexerHttp: env!.indexerHttp,
-        indexerWs: env!.indexerWs,
+        umbradbUrl: env!.umbradbUrl,
         userProofServer,
         passportDir,
         networkId: env!.networkId,
@@ -79,24 +79,25 @@ describe('a Passport account deployed through the relay', { skip }, () => {
     assert.match(r.activationStatus, /SucceedEntirely/);
     const indexed = [];
     for (const t of r.transactions) {
-      const x = await waitForTx(env!.indexerHttp, { identifier: t.txId });
-      assert.equal(x.status, 'SUCCESS', `transaction ${t.index}`);
+      const x = await storedTx(env!.umbradbUrl, t.txId);
+      assert.equal(x.outcome, 'success', `transaction ${t.index}`);
+      assert.equal(x.hash, t.txHash, `transaction ${t.index}: the transaction balanced is the one included`);
       // The relay answered every /balance with more than three quarters of the TTL left.
       assert.ok(t.ttlLeftAfterBalanceMs > 45_000, `transaction ${t.index}: ${t.ttlLeftAfterBalanceMs} ms of TTL left`);
-      indexed.push({ ...t, feeDust: dust(x.feeSpecks), height: x.height });
+      indexed.push({ ...t, declaredFeeDust: dust(t.declaredFeeSpecks), height: x.height });
     }
     assert.equal(r.onChain.deviceCount, '1');
     assert.equal(r.onChain.booted, true);
     assert.equal(r.onChain.authority.committee, 0, 'the maintenance authority is retired');
     assert.equal(r.onChain.deviceEntryAtCounter0, true);
-    const feeDust = indexed.reduce((s, t) => s + t.feeDust, 0);
+    const declaredFeeDust = indexed.reduce((s, t) => s + t.declaredFeeDust, 0);
     results[label] = {
       userProofServer,
       address: r.address,
       deployMs: r.deployMs,
       activationMs: r.activationMs,
       totalMs: r.totalMs,
-      feeDust,
+      declaredFeeDust,
       maxBalanceMs: Math.max(...indexed.map((t) => t.balanceMs)),
       maxSubmitMs: Math.max(...indexed.map((t) => t.submitMs)),
       minTtlLeftAfterBalanceMs: Math.min(...indexed.map((t) => t.ttlLeftAfterBalanceMs)),

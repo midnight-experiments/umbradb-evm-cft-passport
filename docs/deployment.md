@@ -1,6 +1,6 @@
 # Deployment
 
-![The user's machine holds the EVM wallet, the page and the user's proof server; the page host, the relay and UmbraDB sit behind a TLS reverse proxy; the Midnight network has a node and an indexer](architecture.svg)
+![The user's machine holds the EVM wallet, the page and the user's proof server; the page host, the relay and UmbraDB sit behind a TLS reverse proxy; UmbraDB and the relay reach the Midnight network's node](architecture.svg)
 
 - The proof server sees each of the page's transactions with the user's private inputs: the page sends it the
   transaction with the circuit's keys and gets the proof back. The site's setting names the one the page uses until
@@ -14,16 +14,15 @@
 - Each hosted service listens on loopback only, enforced by its configuration (`PAGE_HOST_ADDRESS`, and the relay's
   `RELAY_HOST`); on a server a TLS reverse proxy gives each its public address.
 - The page host accepts only a `Host` header that names its loopback address or `localhost` with its port, or the
-  host of `PAGE_HOST_PUBLIC_ORIGIN`. Its indexer, UmbraDB and TEE routes take only requests with no `Origin` or the
+  host of `PAGE_HOST_PUBLIC_ORIGIN`. Its UmbraDB and TEE routes take only requests with no `Origin` or the
   page's own: `http://<that Host>`, or on the public name exactly `PAGE_HOST_PUBLIC_ORIGIN`. A reverse proxy in front
   of it passes the public `Host` (nginx: `proxy_set_header Host $host`) and the browser's `Origin` unchanged. The relay answers the origins in its `RELAY_CORS_ORIGINS`, which must list the
   page's public origin.
 - The page host serves the circuit files of the Passport build (`PASSPORT_DIR`) and of the UmbraCft build
   (`CFT_DIR`, from `umbra-cft/`). The page deploys no token: it uses the network's standard UmbraCft tokens, already
   deployed (`umbra-cft/README.md`).
-- The page host and the relay each hold their own indexer key (`PAGE_HOST_BLOCKFROST_PROJECT_ID`, and the relay's
-  `RELAY_BLOCKFROST_PROJECT_ID`); the indexer and the node are whichever Midnight endpoints each operator configures.
-  The page talks to no node.
+- The page and its host use no indexer and no node, and the host holds no key. The relay submits through the node its
+  operator configures, and reads UmbraDB itself.
 - The page host gives the page the site's settings at `GET /host/config`: the user's proof server
   (`PAGE_HOST_PROOF_SERVER`), the relay (`PAGE_HOST_RELAY`) and the Midnight network (`PAGE_HOST_NETWORK`). The page
   uses them unless the user changes one in its Settings card, which keeps only the changed values in the browser.
@@ -34,12 +33,17 @@
 - UmbraDB is required: the page host does not start without one. It either forwards UmbraDB's holdings, wallet and
   chain routes to `PAGE_HOST_UMBRADB_URL`, which nothing attests, or relays to an UmbraDB in a Veritee TEE named by
   `PAGE_HOST_TEE_*`, whose attestation the page verifies before it sends a key; the stack sets these from
-  `UMBRADB_URL` or `UMBRADB_TEE_*`. UmbraDB reads the chain itself: the page sends it viewing keys, never amounts.
+  `UMBRADB_URL`, or `UMBRADB_TEE_*` and `UMBRADB_PATHS_URL`. UmbraDB reads the chain itself: the page sends it viewing keys, never amounts.
   MetaMask calls UmbraDB's RPC URL directly, so UmbraDB's public address must be one the browser reaches.
-- The page's own chain reads go to UmbraDB as well: whether a contract exists and where it was deployed
-  (`/contracts/deploy`), and the coins the Passport account holds, with their Merkle indexes and whether they are
-  spent (`/contracts/states`, `/chain/blocks`). Blockfrost serves only midnight-js's contract-state reads and
-  subscriptions. An UmbraDB in a TEE must admit those three routes in its proxy allowlist (`proxy_allowed_paths`).
+- The page reads the chain from UmbraDB alone: whether a contract exists and where it was deployed
+  (`/contracts/deploy`), contract states (`/contracts/state`, `/contracts/states`), the coins the Passport account
+  holds (`/chain/blocks`), and the head, the ledger parameters and the page's own transactions (`/chain/head`,
+  `/chain/block`, `/chain/parameters`, `/chain/transaction`). An UmbraDB in a TEE must admit these in its proxy
+  allowlist (`proxy_allowed_paths`).
+- A withdrawal needs the Merkle path of the coin it spends, which the page reads from `/shielded`. The attested
+  channel does not carry those routes, so beside an UmbraDB in a TEE the host forwards them to a plain one of the same
+  network (`PAGE_HOST_UMBRADB_PATHS_URL`). Nothing secret goes there: the data is public, the read is private (the
+  request does not say which coins' group it asks for), and the page checks the path against the coin.
 - `docs/runbook.md` runs every hosted service on one machine on 127.0.0.1, with no reverse proxy: the browser on the
   same machine (layout a) or through `ssh -L` forwards (layout b).
 
@@ -48,8 +52,8 @@
 The page runs on the UmbraDB host (`ssh umbradb`) beside the relay, as the systemd unit `umbra-evm-page`, user
 `umbra-evm-page`, on 127.0.0.1:18490 behind nginx. It uses the relay at `https://relay.umbradb.com` (preprod, no
 token, and its CORS origins already allow `https://preprod.evm-demo.umbradb.com`), Veritee's preprod proof server
-`https://api.proofserver.wastedp.io`, the preprod UmbraDB in a TEE, and Blockfrost for preprod (the public
-preprod indexer is gone). Midnight's public preprod proof server (`https://proof-server.preprod.midnight.network`) does
+`https://api.proofserver.wastedp.io`, the preprod UmbraDB in a TEE, and `https://preprod.umbradb.com` for the Merkle
+paths. Midnight's public preprod proof server (`https://proof-server.preprod.midnight.network`) does
 not work for the page: its firewall answers any request body over about 8 KB with a bare 403, so every `/check` and
 `/prove` that carries a circuit's keys fails. The relay can use it only because its DUST proof needs no keys sent.
 
@@ -86,7 +90,6 @@ The files below are indented here only because they sit in a numbered list: writ
    PAGE_HOST_PUBLIC_ORIGIN=https://preprod.evm-demo.umbradb.com
    PASSPORT_DIR=/mnt/data/umbra-evm-page/app/passport
    CFT_DIR=/mnt/data/umbra-evm-page/app/cft
-   PAGE_HOST_INDEXER_HTTP=https://midnight-preprod.blockfrost.io/api/v0
    PAGE_HOST_NETWORK=preprod
    PAGE_HOST_RELAY=https://relay.umbradb.com
    PAGE_HOST_PROOF_SERVER=https://api.proofserver.wastedp.io
@@ -94,19 +97,17 @@ The files below are indented here only because they sit in a numbered list: writ
    PAGE_HOST_TEE_WARDEN_URL=https://staging.warden.wastedp.io
    PAGE_HOST_TEE_APPLICATION_ID=dc9abfe42f01b35fec8c6ec6a551332553b6fff773f2b97f989d953939fcd5e6
    PAGE_HOST_TEE_REGISTRATION_ID=staging:f3d03b2eaa92d150d4522ceda6c27b20e814caa8c98f750231b47eed2a79ce39
+   PAGE_HOST_UMBRADB_PATHS_URL=https://preprod.umbradb.com
    ```
+
+   The host has no secret. One from before it read UmbraDB alone also has `PAGE_HOST_INDEXER_HTTP` here and a
+   Blockfrost project id in `/etc/umbra-evm-page/secrets.env`: remove both, and the unit's second `EnvironmentFile`
+   line. The host does not start while one of them is set.
 
    A new TEE deployment has a new registration id: change it here and restart. It is written as veritee.io keys it
    (`staging:` for the staging registry), and [veritee.io](https://veritee.io/#explorer/reg/staging:f3d03b2eaa92d150d4522ceda6c27b20e814caa8c98f750231b47eed2a79ce39) shows it.
 
-4. The secret, `/etc/umbra-evm-page/secrets.env`, readable by root alone (systemd reads it before it drops to the
-   service user): `sudo chown root:root /etc/umbra-evm-page/secrets.env && sudo chmod 600 /etc/umbra-evm-page/secrets.env`.
-
-   ```sh
-   PAGE_HOST_BLOCKFROST_PROJECT_ID=<a preprod Blockfrost project id>
-   ```
-
-5. The unit, `/etc/systemd/system/umbra-evm-page.service`:
+4. The unit, `/etc/systemd/system/umbra-evm-page.service`:
 
    ```ini
    [Unit]
@@ -119,7 +120,6 @@ The files below are indented here only because they sit in a numbered list: writ
    Group=umbra-evm-page
    WorkingDirectory=/mnt/data/umbra-evm-page/app
    EnvironmentFile=/etc/umbra-evm-page/page.env
-   EnvironmentFile=/etc/umbra-evm-page/secrets.env
    ExecStart=/opt/node/bin/node --disable-warning=ExperimentalWarning host/src/main.ts
    Restart=on-failure
    RestartSec=5
@@ -138,7 +138,7 @@ The files below are indented here only because they sit in a numbered list: writ
 
    The first `scripts/page-deploy.sh` starts it.
 
-6. nginx: `/etc/nginx/sites-available/preprod.evm-demo.umbradb.com`, linked into `sites-enabled/`, hand-made like the
+5. nginx: `/etc/nginx/sites-available/preprod.evm-demo.umbradb.com`, linked into `sites-enabled/`, hand-made like the
    relay's site, with its certificate from certbot's webroot (`/var/www/certbot`; renewal already reloads nginx). It
    starts as the plain-http server alone, which answers certbot's challenge and sends everything else to https:
 
@@ -169,9 +169,6 @@ The files below are indented here only because they sit in a numbered list: writ
            proxy_pass http://127.0.0.1:18490;
            proxy_http_version 1.1;
            proxy_set_header Host $host;                       # the host answers only preprod.evm-demo.umbradb.com
-           proxy_set_header Upgrade $http_upgrade;            # /indexer/ws
-           proxy_set_header Connection $umbradb_connection_upgrade;  # the map in the umbradb-api site
-           proxy_read_timeout 1h;                             # the indexer subscription stays open
            proxy_max_temp_file_size 0;                        # stream circuit keys (up to 1.2 GB), do not spool them
        }
    }

@@ -1,12 +1,11 @@
-// The Activity log: every call the page makes to the EVM wallet, the proof server, the relay, the indexer and
-// UmbraDB, with its request and result, for debugging. It never shows a secret: callers pass what may be shown.
+// The Activity log: every call the page makes to the EVM wallet, the proof server, the relay and UmbraDB, with its request and result, for debugging. It never shows a secret: callers pass what may be shown.
 // A row has two lines: the time, the service, the result and its milliseconds; then the call (method and URL, or the
 // wallet method) over the whole row. Each word of the call stays whole on a line; only a word wider than the row by
 // itself (a long URL or circuit name) breaks, after a "/" or a "_".
 // A call still in flight reads "ongoing" with its elapsed time, ticking every second (a download adds its MiB and
 // MiB/s), and the thin line at the top of the page moves while any call is in flight.
 
-export type Kind = 'wallet' | 'proof' | 'relay' | 'chain' | 'umbra';
+export type Kind = 'wallet' | 'proof' | 'relay' | 'umbra';
 
 export interface LogEntry {
   /**

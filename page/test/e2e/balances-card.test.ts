@@ -5,8 +5,7 @@
 // copies the full value. The EVM wallet card (the site always has an UmbraDB) has three steps, each its own
 // press: Verify UmbraDB (nothing of the user's is sent), Share viewing keys (the only request that carries a key),
 // Add to MetaMask (the session's token only); by hand, MetaMask's fields for a custom network and each token. The
-// indexer and UmbraDB are stand-ins (UmbraDB behind the page's host, not attested), and MetaMask is the EIP-1193
-// stub. The shielded row and
+// UmbraDB is a stand-in behind the page's host, not attested, and MetaMask is the EIP-1193 stub. The shielded row and
 // the Receive addresses are drawn by the page's own ui.ts (bundled here) on the served page, because a Passport
 // account needs the chain.
 
@@ -30,24 +29,19 @@ const sixHex = (v: string) => `0x${v.slice(2, 8)}...${v.slice(-6)}`;
 const UMBRA_TOKEN = `0x${'1a'.repeat(20)}`;
 const SESSION = 'standinSession0123456789abcdefghijklmnop';
 
-let indexer: StandIn;
 let host: RunningHost;
 let umbra: StandIn;
 let umbraHost: RunningHost;
 before(async () => {
   if (!process.env.CFT_DIR) throw new Error('set CFT_DIR to the UmbraCft build');
-  indexer = await standIn((_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{"contractAction":null}}'));
-  host = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0`, PAGE_HOST_BLOCKFROST_PROJECT_ID: 'standinBlockfrostKeyForCftTests01' });
+  host = await startHost();
   umbra = await standIn(fakeUmbra);
-  umbraHost = await startHost({
-    PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0`, PAGE_HOST_BLOCKFROST_PROJECT_ID: 'standinBlockfrostKeyForCftTests01', PAGE_HOST_UMBRADB_URL: umbra.url,
-  });
+  umbraHost = await startHost({ PAGE_HOST_UMBRADB_URL: umbra.url });
 });
 after(async () => {
   await umbraHost.close();
   await umbra.close();
   await host.close();
-  await indexer.close();
 });
 
 /** A stand-in UmbraDB: one session, opened by any credentials, bound to any address, holding one token. */

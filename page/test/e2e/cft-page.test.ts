@@ -4,7 +4,7 @@
 // by its address" opens the address field. Register for use stops before any signature when the address is wrong or
 // unknown; while an operation runs, its row shows the current step and a disabled button says why. The balances table
 // has one row per token the account is registered for; Claim and Send on a token not in use switch to it first. The
-// relay, the proof server, the indexer and UmbraDB are stand-ins that record every request; MetaMask is the EIP-1193
+// relay, the proof server and UmbraDB are stand-ins that record every request; MetaMask is the EIP-1193
 // stub.
 
 import assert from 'node:assert/strict';
@@ -21,23 +21,20 @@ const [TOKEN_A, TOKEN_C] = standardTokens('preprod');
 /** The UmbraDB stand-in answers a request about UmbraCFT-C after this long, so an operation on it can be watched. */
 const SLOW_MS = 2500;
 
-let indexer: StandIn;
 let umbra: StandIn;
 let host: RunningHost;
 before(async () => {
   if (!process.env.CFT_DIR) throw new Error('set CFT_DIR to the UmbraCft build');
-  // An indexer and an UmbraDB that know no contract; UmbraDB answers about UmbraCFT-C late.
-  indexer = await standIn((_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{"contractAction":null}}'));
+  // An UmbraDB that knows no contract, and answers about UmbraCFT-C late.
   umbra = await umbraStandIn((req, res) => {
     if (!req.path.includes(TOKEN_C!.address)) return false;
     setTimeout(() => res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'contract-not-found', message: 'no deploy' } })), SLOW_MS);
     return true;
   });
-  host = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0`, PAGE_HOST_BLOCKFROST_PROJECT_ID: 'standinBlockfrostKeyForCftTests01', PAGE_HOST_UMBRADB_URL: umbra.url });
+  host = await startHost({ PAGE_HOST_UMBRADB_URL: umbra.url });
 });
 after(async () => {
   await host.close();
-  await indexer.close();
   await umbra.close();
 });
 
@@ -325,7 +322,7 @@ test('UmbraCFT-C has no decimals: the Mint and Send amount fields are numeric, t
     await o.page.fill('#sendAmt', '2500');
     await o.page.locator('#fSend button[type="submit"]').click();
     await o.page.waitForFunction(() => document.getElementById('opTitle')?.textContent === 'Send 2500 UmbraCFT-C');
-    // The stand-in indexer knows no contract: the send stops there, before anything is proved.
+    // The stand-in UmbraDB knows no contract: the send stops there, before anything is proved.
     assert.equal((await opOutcome(o.page)).state, 'stopped');
 
     // Mint tokens, on the token's row in the card.

@@ -17,13 +17,15 @@ say() {
 }
 
 # The settings a config file may hold. Each is read as written: nothing in the file is run or expanded.
-STACK_SETTINGS='STACK_DIR SECRETS_FILE DEPOSIT_MNEMONIC_VAR DEPOSIT_START_STATE PASSPORT_DIR CFT_DIR PAGE_DIST RELAY_URL
-NETWORK_ID NODE_WS INDEXER_HTTP INDEXER_WS PAGE_PORT USER_PROOF_PORT NAME PROOF_CPUS PROOF_MEMORY SYNC_WAIT DOCKER_CONTEXT
-UMBRADB_URL UMBRADB_TEE_ATTESTATION_URL UMBRADB_TEE_WARDEN_URL UMBRADB_TEE_APPLICATION_ID UMBRADB_TEE_REGISTRATION_ID'
+STACK_SETTINGS='STACK_DIR SECRETS_FILE DEPOSIT_MNEMONIC_VAR PASSPORT_DIR CFT_DIR PAGE_DIST RELAY_URL NETWORK_ID NODE_WS
+PAGE_PORT USER_PROOF_PORT NAME PROOF_CPUS PROOF_MEMORY SYNC_WAIT DOCKER_CONTEXT UMBRADB_URL UMBRADB_PATHS_URL
+UMBRADB_TEE_ATTESTATION_URL UMBRADB_TEE_WARDEN_URL UMBRADB_TEE_APPLICATION_ID UMBRADB_TEE_REGISTRATION_ID'
 
 # Settings an older config may still hold, accepted and ignored so that it still loads: the stack no longer starts a
-# mock UmbraDB (MOCK_PORT) or a relay of its own (the rest; RELAY_URL names a running one).
-RETIRED_SETTINGS='MOCK_PORT RELAY_PORT RELAY_PROOF_PORT RELAY_STATE_DIR RELAY_MNEMONIC_VAR'
+# mock UmbraDB (MOCK_PORT) or a relay of its own (RELAY_*; RELAY_URL names a running one), it reads the chain from
+# UmbraDB alone (INDEXER_*), and the deposit wallet syncs from its keys in seconds (DEPOSIT_START_STATE).
+RETIRED_SETTINGS='MOCK_PORT RELAY_PORT RELAY_PROOF_PORT RELAY_STATE_DIR RELAY_MNEMONIC_VAR INDEXER_HTTP INDEXER_WS
+DEPOSIT_START_STATE'
 
 # Reads `KEY=value` lines of the config file $1 into the shell variables of the same names, then checks them.
 read_config() {
@@ -60,14 +62,6 @@ read_config() {
 
   : "${NETWORK_ID:=preprod}"
   : "${DEPOSIT_MNEMONIC_VAR:=DEPOSIT_MNEMONIC}"
-  : "${INDEXER_HTTP:=https://midnight-preprod.blockfrost.io/api/v0}"
-  if [ -z "$INDEXER_WS" ]; then
-    case $INDEXER_HTTP in
-      https://*) INDEXER_WS="wss://${INDEXER_HTTP#https://}/ws" ;;
-      http://*) INDEXER_WS="ws://${INDEXER_HTTP#http://}/ws" ;;
-      *) die "INDEXER_HTTP must start with http:// or https://" ;;
-    esac
-  fi
   : "${NAME:=umbra-evm}"
   : "${PROOF_CPUS:=6}"
   : "${PROOF_MEMORY:=20g}"
@@ -75,12 +69,12 @@ read_config() {
   [ -z "$retired" ] || say "note: no longer used, and ignored:$retired; you can remove them from $CONF" >&2
 
   local missing='' p
-  for key in STACK_DIR SECRETS_FILE PASSPORT_DIR CFT_DIR PAGE_DIST PAGE_PORT USER_PROOF_PORT; do
+  for key in STACK_DIR PASSPORT_DIR CFT_DIR PAGE_DIST PAGE_PORT USER_PROOF_PORT; do
     eval "value=\${$key}"
     [ -n "$value" ] || missing="$missing $key"
   done
   [ -z "$missing" ] || die "$CONF does not set:$missing"
-  for key in STACK_DIR SECRETS_FILE PASSPORT_DIR CFT_DIR PAGE_DIST DEPOSIT_START_STATE; do
+  for key in STACK_DIR SECRETS_FILE PASSPORT_DIR CFT_DIR PAGE_DIST; do
     eval "value=\${$key}"
     [ -n "$value" ] || continue
     case $value in /*) ;; *) die "$key must be an absolute path (no ~): $value" ;; esac

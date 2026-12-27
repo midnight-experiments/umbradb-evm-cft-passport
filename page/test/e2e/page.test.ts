@@ -1,6 +1,6 @@
 // The page in Chromium, proof-free: it loads, and it stops before anything is proved or submitted when the wallet,
-// the proof server or the account is not right. The relay, the proof server, the indexer and UmbraDB are stand-ins
-// that record every request; MetaMask is the EIP-1193 stub.
+// the proof server or the account is not right. The relay, the proof server and UmbraDB are stand-ins that
+// record every request; MetaMask is the EIP-1193 stub.
 
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
@@ -24,18 +24,13 @@ import {
   type StandIn,
 } from './harness.ts';
 
-const STANDIN_KEY = 'standinBlockfrostKeyForPageTests01';
-
-let indexer: StandIn;
 let host: RunningHost;
 before(async () => {
-  // An indexer that knows no contract (UmbraDB is the harness's, which knows none either).
-  indexer = await standIn((_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{"contractAction":null}}'));
-  host = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0`, PAGE_HOST_BLOCKFROST_PROJECT_ID: STANDIN_KEY });
+  // UmbraDB is the harness's, which knows no contract.
+  host = await startHost();
 });
 after(async () => {
   await host.close();
-  await indexer.close();
 });
 
 test('loads in Chromium with no console error and no third-party request; the layout and words', async () => {
@@ -53,7 +48,7 @@ test('loads in Chromium with no console error and no third-party request; the la
       assert.ok(text.includes(words), words);
     }
     assert.ok(!/Bridge/.test(text), 'no Bridge');
-    for (const gone of ['UmbraDB JSON-RPC', 'UmbraDB indexer', 'Relay token', 'Use test values']) assert.ok(!text.includes(gone), `no ${gone}`);
+    for (const gone of ['UmbraDB JSON-RPC', 'indexer', 'Relay token', 'Use test values']) assert.ok(!text.includes(gone), `no ${gone}`);
     for (const id of ['#start', '#configCard']) assert.equal(await o.page.isVisible(id), true, id);
     for (const id of ['#op', '#balances', '#evmCard']) assert.equal(await o.page.isVisible(id), false, id);
     assert.equal(await o.page.inputValue('#cfgProof'), 'http://localhost:6300');
@@ -128,27 +123,21 @@ test('with a proof server that does not answer, the page shows the docker line a
   }
 });
 
-test('the indexer key never reaches the browser: the host adds it upstream only', async () => {
-  const before = { indexer: indexer.seen.length, http: host.host.counts.indexerHttp };
-  const stub = StubWallet.random();
-  const o = await openPage(host.url, stub);
+test('the chain is read from UmbraDB alone, through the page\'s own origin: no indexer route, no WebSocket', async () => {
+  const umbra = host.umbra!;
+  const before = umbra.seen.length;
+  const o = await openPage(host.url, StubWallet.random());
   try {
-    // midnight-js's query, as the page sends it: to its own origin, with no key.
-    const answer = await o.page.evaluate(async () => {
-      const res = await fetch('/indexer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: 'query { block { height } }' }) });
-      return { status: res.status, text: await res.text() };
+    const status = await o.page.evaluate(async () => {
+      const read = await fetch('/umbradb/contracts/state?address=' + 'ab'.repeat(32));
+      return { read: read.status, indexer: (await fetch('/indexer')).status, query: (await fetch('/indexer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status };
     });
-    assert.equal(answer.status, 200);
-    const forwarded = indexer.seen.slice(before.indexer);
-    assert.equal(forwarded.length, 1, 'the page read the indexer through the host');
-    assert.equal(host.host.counts.indexerHttp - before.http, 1);
-    assert.equal(new URL(forwarded[0]!.path, 'http://x').searchParams.get('project_id'), STANDIN_KEY, 'the upstream request carries the key');
-    assert.ok(o.requests.some((r) => new URL(r.url).pathname === '/indexer'), 'the browser used the same-origin path');
-    const needles = [new RegExp(STANDIN_KEY, 'i'), ...secretNeedles()];
-    assert.equal(hits(needles, sentText(o) + answer.text), 0, 'no key or mnemonic in what the browser sent or got');
-    assert.equal(hits(needles, await dumpStorage(o.page)), 0, 'no key or mnemonic in the browser storage');
-    assert.equal(hits(needles, (await o.page.textContent('#entries')) ?? ''), 0, 'none in the Activity log');
-    assert.equal(hits([new RegExp(STANDIN_KEY, 'i')], host.log.join('\n')), 0, 'none in the host log');
+    assert.deepEqual(status, { read: 404, indexer: 404, query: 405 });
+    assert.deepEqual(umbra.seen.slice(before).map((s) => `${s.method} ${s.path.split('?')[0]}`), ['GET /contracts/state']);
+    assert.deepEqual(o.wsSent, []);
+    const needles = secretNeedles();
+    assert.equal(hits(needles, sentText(o)), 0, 'no mnemonic in what the browser sent');
+    assert.equal(hits(needles, await dumpStorage(o.page)), 0, 'none in the browser storage');
   } finally {
     await o.close();
   }

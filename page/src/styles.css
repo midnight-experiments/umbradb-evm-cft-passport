@@ -57,7 +57,7 @@ code { font-family: var(--mono); font-size: 12px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--log-line); }
 .chip { font-family: var(--mono); font-size: 11px; font-weight: 500; padding: 2px 7px; border-radius: 4px; color: #14161D; white-space: nowrap; }
 .k-wallet { background: var(--pink); } .k-proof { background: var(--sun); } .k-relay { background: var(--coral); }
-.k-chain { background: var(--sky); } .k-umbra { background: var(--lime); }
+.k-umbra { background: var(--lime); }
 .entries { flex: 1; overflow-y: auto; min-height: 0; padding: 6px 0 16px; }
 .entries:empty::after { content: "Nothing yet. Press Create account."; display: block; padding: 18px 16px; color: var(--log-muted); font-size: 13px; }
 .entry { border-bottom: 1px solid var(--log-line); }

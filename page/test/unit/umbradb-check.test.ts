@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { compare, hostTransport, readCredential, useUmbraTransport, type Credential, type CredentialRead, type UmbraHolding, type UmbraReply } from '../../src/umbradb-check.ts';
+import { compare, hostTransport, readCredential, readRetry, umbraFetch, umbraGet, umbraPost, useUmbraTransport, type Credential, type CredentialRead, type UmbraHolding, type UmbraReply } from '../../src/umbradb-check.ts';
 
 const A = 'aa'.repeat(32);
 const B = 'bb'.repeat(32);
@@ -65,7 +65,7 @@ test('Passport: UmbraDB\'s asset ids name the color after shielded: or unshielde
 });
 
 const CREDENTIAL: Credential = { source: 'passport', contract: ACCOUNT, key: 'cc'.repeat(32) };
-const reply = (status: number, body: unknown): UmbraReply => ({ status, text: JSON.stringify(body) });
+const reply = (status: number, body: unknown): UmbraReply => new Response(JSON.stringify(body), { status });
 /** UmbraDB's answer to a path it does not serve. */
 const NOT_FOUND = reply(404, { error: { code: 'not-found', message: 'no module API route answers this method and path' } });
 
@@ -74,9 +74,9 @@ function recording(routes: Record<string, UmbraReply>) {
   const calls: { path: string; body: unknown }[] = [];
   useUmbraTransport(async (req) => {
     assert.equal(req.method, 'POST');
-    if (req.method !== 'POST') return NOT_FOUND;
+    if (req.method !== 'POST') return NOT_FOUND.clone();
     calls.push({ path: req.path, body: JSON.parse(req.body) });
-    return routes[req.path] ?? NOT_FOUND;
+    return (routes[req.path] ?? NOT_FOUND).clone();
   });
   return calls;
 }
@@ -112,4 +112,66 @@ test('a failed holdings read still closes the session; a refused open sends noth
   const refused = recording({});
   assert.deepEqual(await readCredential(CREDENTIAL), { ok: false, error: '404 not-found: no module API route answers this method and path' });
   assert.deepEqual(refused.map((c) => c.path), ['/holdings/sessions/open']);
+});
+
+test('midnight-js\'s reads go through the transport in use, whatever host their URL names; the answer is passed on as it is', async () => {
+  const calls: unknown[] = [];
+  useUmbraTransport(async (req) => {
+    calls.push(req);
+    return new Response(new Uint8Array([0, 255]), { status: 200, headers: { 'content-type': 'application/octet-stream', 'x-umbra-block-height': '7' } });
+  });
+  const url = `https://umbradb.invalid/contracts/state?address=0x${ACCOUNT}`;
+  for (let i = 0; i < 2; i++) {
+    const res = await umbraFetch(url);
+    assert.equal(res.headers.get('x-umbra-block-height'), '7');
+    assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [0, 255]);
+  }
+  const read = { method: 'GET', path: '/contracts/state', query: [['address', `0x${ACCOUNT}`]] };
+  assert.deepEqual(calls, [read, read], 'a poll is sent each time');
+
+  useUmbraTransport(async () => Response.json({ error: { code: 'contract-not-found' } }, { status: 404 }));
+  assert.equal((await umbraFetch(url)).status, 404, 'a refusal is the provider\'s to read');
+});
+
+test('a read is sent again after a proxy\'s 502, a busy server or no answer; a refusal, and a POST, are not', async () => {
+  const delays = readRetry.delaysMs;
+  readRetry.delaysMs = [1, 1, 1];
+  try {
+    const answering = (...answers: (() => Response)[]) => {
+      let n = 0;
+      useUmbraTransport(async () => answers[Math.min(n++, answers.length - 1)]!());
+      return () => n;
+    };
+    const head = () => Response.json({ height: '7' });
+    const badGateway = () => new Response('<html>502 Bad Gateway</html>', { status: 502 });
+    const busy = () => Response.json({ error: { code: 'server-busy' } }, { status: 503 });
+    const noAnswer = () => { throw new TypeError('Failed to fetch'); };
+
+    let sent = answering(badGateway, busy, noAnswer, head);
+    assert.deepEqual(await umbraGet('/chain/head', {}), { height: '7' });
+    assert.equal(sent(), 4);
+    sent = answering(badGateway, head);
+    assert.equal((await umbraFetch('https://umbradb.invalid/chain/head')).status, 200);
+    assert.equal(sent(), 2);
+
+    // After the last wait, the answer is the caller's to read.
+    sent = answering(badGateway);
+    await assert.rejects(umbraGet('/chain/head', {}), /502/);
+    assert.equal(sent(), 4);
+
+    for (const final of [
+      () => Response.json({ error: { code: 'no-committed-height' } }, { status: 503 }),
+      () => Response.json({ error: { code: 'contract-not-found' } }, { status: 404 }),
+      () => { throw new Error('the attestation was refused'); },
+    ]) {
+      sent = answering(final);
+      await assert.rejects(umbraGet('/chain/head', {}));
+      assert.equal(sent(), 1);
+    }
+    sent = answering(busy);
+    await assert.rejects(umbraPost('/holdings', {}, {}), /server-busy/);
+    assert.equal(sent(), 1);
+  } finally {
+    readRetry.delaysMs = delays;
+  }
 });

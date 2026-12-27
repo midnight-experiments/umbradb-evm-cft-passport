@@ -3,13 +3,12 @@
 // with the unbound bytes, the relay's finalized bytes read back with ledger-v9, POST /submit). The circuits are proved
 // by the user's proof server given in the arguments.
 //
-// Bundled by test/cft-token.test.ts and test/preprod/contract-calls.ts with esbuild (`--alias:@cft=<cft-client>`,
-// packages external) into a directory whose node_modules is cft-client's own, so the driver and cft-client's code share
-// one copy of every package. Prints one line `RESULT {json}`.
+// Bundled by cft-token.test.ts with esbuild (`--alias:@cft=<cft-client>`, packages external) into a directory whose
+// node_modules is the page's own, so the driver, cft-client's code and the UmbraDB provider share one copy of every
+// package. Prints one line `RESULT {json}`.
 //
 // `networkId` (default `undeployed`) names the network for midnight-js. The relay's token is `token` or the
-// environment's RELAY_BEARER_TOKEN; an indexer that needs a key gets it from INDEXER_PROJECT_ID (see
-// helpers/keyed-indexer.ts).
+// environment's RELAY_BEARER_TOKEN.
 
 import { getRandomValues } from 'node:crypto';
 import * as path from 'node:path';
@@ -17,8 +16,6 @@ import * as path from 'node:path';
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import { deployContract } from '@midnight-ntwrk/midnight-js-contracts';
 import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
-import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
-import { levelPrivateStateProvider } from '@midnight-ntwrk/midnight-js-level-private-state-provider';
 import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
 import { createLedger9MidnightProvider, createLedger9WalletProvider } from '@midnight-ntwrk/midnight-js-types';
 import { createMidnightProviders } from '@midnight-ntwrk/midnight-js-utils';
@@ -28,21 +25,18 @@ import { Contract } from '@cft/contract/managed/contract/index.js';
 import { accountIdOf, Plaintexts, scalarOf, witnesses } from '@cft/src/token.ts';
 
 import { relayClient } from '../../../src/relay-provider.ts';
-import { keyedIndexer } from '../helpers/keyed-indexer.ts';
+import { umbradbPublicDataProvider } from '../../../vendor/umbradb-provider/index.ts';
+import { memoryPrivateStateProvider } from '../helpers/memory-private-state.ts';
 
 const args = JSON.parse(process.argv[2]!) as {
   relayUrl: string;
   token?: string;
-  indexerHttp: string;
-  indexerWs: string;
+  umbradbUrl: string;
   userProofServer: string;
   cftClientDir: string;
-  workDir: string;
   networkId?: string;
 };
 const networkId = args.networkId ?? 'undeployed';
-const indexer = keyedIndexer(args.indexerHttp, args.indexerWs);
-(globalThis as { WebSocket?: unknown }).WebSocket = indexer.WebSocket;
 const managed = path.join(args.cftClientDir, 'contract', 'managed');
 
 interface TxRecord {
@@ -50,7 +44,8 @@ interface TxRecord {
   unboundBytes: number;
   balanceMs: number;
   ttlLeftAfterBalanceMs: number;
-  finalizedBytes: number;
+  /** The relay's answer, base64. */
+  finalized: string;
   submitMs: number;
   txId: string;
   txHash: string;
@@ -70,19 +65,10 @@ const plaintexts = new Plaintexts(scalarOf(secrets));
 const me = accountIdOf(secrets.secretKey);
 
 const zkConfigProvider = new NodeZkConfigProvider<string>(managed);
+const publicDataProvider = umbradbPublicDataProvider({ url: args.umbradbUrl });
 const providers: any = createMidnightProviders({
-  privateStateProvider: levelPrivateStateProvider({
-    midnightDbName: path.join(args.workDir, 'cft-private-state'),
-    privateStateStoreName: 'cft-private-state',
-    signingKeyStoreName: 'cft-signing-keys',
-    privateStoragePasswordProvider: () => secrets.storagePassword,
-    accountId: walletKeys.coinPublicKey,
-  }),
-  publicDataProvider: indexerPublicDataProvider({
-    queryURL: indexer.httpUrl,
-    subscriptionURL: indexer.wsUrl,
-    webSocket: indexer.WebSocket as any,
-  }),
+  privateStateProvider: memoryPrivateStateProvider(),
+  publicDataProvider,
   zkConfigProvider,
   proofProvider: httpClientProofProvider({ url: args.userProofServer, zkConfigProvider }),
   walletProvider: createLedger9WalletProvider({
@@ -97,19 +83,19 @@ const providers: any = createMidnightProviders({
         unboundBytes: bytes.length,
         balanceMs: Date.now() - started,
         ttlLeftAfterBalanceMs: answer.ttl.getTime() - Date.now(),
-        finalizedBytes: answer.tx.length,
+        finalized: Buffer.from(answer.tx).toString('base64'),
         txHash: answer.txHash,
       };
       return ledger.Transaction.deserialize('signature', 'proof', 'binding', answer.tx);
     },
   } as any),
-  midnightProvider: createLedger9MidnightProvider(async (tx) => {
+  midnightProvider: publicDataProvider.keepSubmissions(createLedger9MidnightProvider(async (tx) => {
     const started = Date.now();
     const txId = await client.submit(tx.serialize());
     records.push({ ...(pending as NonNullable<typeof pending>), submitMs: Date.now() - started, txId });
     pending = undefined;
     return txId as any;
-  }),
+  })),
   config: { networkId, ttlSeconds: 3600 },
 } as any);
 
@@ -143,10 +129,8 @@ const result = {
   account: me,
   networkId,
   userProofServer: args.userProofServer,
-  indexerRequests: indexer.counts,
   deploy: { ms: deployMs, txId: String(deployed.deployTxData.public.txId), status: String(deployed.deployTxData.public.status) },
   register,
   transactions: records,
 };
-process.stdout.write(`RESULT ${JSON.stringify(result)}\n`);
-process.exit(0);
+process.stdout.write(`RESULT ${JSON.stringify(result)}\n`, () => process.exit(0));
