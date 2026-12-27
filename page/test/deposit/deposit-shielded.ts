@@ -314,7 +314,9 @@ async function deposit(w: Wallet, s: FacadeState, args: string[]) {
   for (;;) {
     const now = await Rx.firstValueFrom(w.facade.state());
     after = now.shielded.balances[color] ?? 0n;
-    if (now.isSynced && after <= before - amount) break;
+    // The coin it spent leaves the balance first; its change counts once the wallet has read the block.
+    const changePending = now.shielded.pendingCoins.some((c) => c.coin.type === color);
+    if (now.isSynced && !changePending && after <= before - amount) break;
     if (Date.now() > deadline) throw new Error(`the wallet still shows ${after} of the token type after 10 minutes`);
     await delay(5_000);
   }

@@ -72,8 +72,22 @@ const settings = () => ({
 async function open(stub: StubWallet): Promise<OpenPage> {
   const o = await openPage(host.url, stub, settings());
   opened.push(o);
+  const taken: Record<string, number> = {};
+  accepted.set(o, taken);
+  o.context.on('response', (res) => {
+    if (res.request().method() !== 'POST' || !res.url().startsWith(settings().relayUrl) || !res.ok()) return;
+    const { pathname } = new URL(res.url());
+    taken[pathname] = (taken[pathname] ?? 0) + 1;
+  });
   return o;
 }
+
+/**
+ * What the relay accepted, by page and route. It is not the count of requests: the relay refuses one (503) while its
+ * wallet is not synced, which on a live network can follow any block, and the page sends it again.
+ */
+const accepted = new WeakMap<OpenPage, Record<string, number>>();
+const relayAccepted = (o: OpenPage, path: string) => accepted.get(o)?.[path] ?? 0;
 
 const relayCalls = (o: OpenPage, path: string) =>
   o.requests.filter((r) => r.method === 'POST' && r.url.startsWith(settings().relayUrl) && new URL(r.url).pathname === path).length;
@@ -121,8 +135,8 @@ test('story 1 scenario 1: a new account, 15 transactions through the relay; scen
   assert.equal(out.state, 'done', out.error);
   assert.equal(stub.count('personal_sign'), 2);
   assert.equal(stub.count('eth_signTypedData_v4'), 0);
-  assert.equal(relayCalls(o, '/submit'), CREATION_TXS);
-  assert.equal(relayCalls(o, '/balance'), CREATION_TXS);
+  assert.equal(relayAccepted(o, '/submit'), CREATION_TXS);
+  assert.equal(relayAccepted(o, '/balance'), CREATION_TXS);
   assert.match((await o.page.textContent('#opSummary')) ?? '', new RegExp(`deployed: ${CREATION_TXS} transactions accepted`));
   const address = await fullValue(o.page, '#acct');
   assert.match(address, /^[0-9a-f]{64}$/);
@@ -134,7 +148,7 @@ test('story 1 scenario 1: a new account, 15 transactions through the relay; scen
   // The maintenance key is deleted once the last wave has retired the authority.
   const idb = (JSON.parse(await dumpStorage(o.page)) as { idb: Record<string, Record<string, unknown[]>> }).idb[`umbra-evm:${stub.address}`]!;
   assert.deepEqual(idb['signing-keys'], [], 'no signing key left');
-  evidence.creation = { seconds: Math.round((Date.now() - started) / 1000), submits: relayCalls(o, '/submit'), proofs: proofCalls(o) };
+  evidence.creation = { seconds: Math.round((Date.now() - started) / 1000), submits: relayAccepted(o, '/submit'), proofs: proofCalls(o) };
 
   // Scenario 4: the page opened again shows the account without deploying or signing.
   const submits = relayCalls(o, '/submit');
@@ -257,16 +271,16 @@ test('story 1 scenario 3: a deployment stopped after 3 transactions is described
     await o.page.waitForFunction(() => !document.getElementById('startErr')!.hidden, undefined, { timeout: 120_000 });
     assert.match((await o.page.textContent('#startErr')) ?? '', new RegExp(`An earlier attempt stopped after 3 of ${CREATION_TXS} transactions \\(contract ${first.address!.slice(0, 6)}\\.\\.\\.${first.address!.slice(-6)}\\)`));
 
-    const before = relayCalls(o, '/submit');
+    const before = relayAccepted(o, '/submit');
     await o.page.click('#create');
     const out = await outcomeOf(o, 'Creating your Midnight account');
     assert.equal(out.state, 'done', out.error);
-    assert.equal(relayCalls(o, '/submit') - before, CREATION_TXS);
+    assert.equal(relayAccepted(o, '/submit') - before, CREATION_TXS);
     const address = await fullValue(o.page, '#acct');
     assert.notEqual(address, first.address);
     const rec = await records(o.page, stub.address);
     assert.ok(JSON.stringify(rec['earlier-attempts']).includes(first.address!), 'the earlier attempt is kept');
-    evidence.stoppedThenNew = { firstSubmitted: first.submitted.length, newAccountSubmits: relayCalls(o, '/submit') - before };
+    evidence.stoppedThenNew = { firstSubmitted: first.submitted.length, newAccountSubmits: relayAccepted(o, '/submit') - before };
   } finally {
     await o.close();
   }

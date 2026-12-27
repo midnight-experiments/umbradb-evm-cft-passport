@@ -286,9 +286,13 @@ A verification a chain read made sends no key and does not count as step 1: step
 pressed Verify UmbraDB.
 
 If any phase fails, the step fails, and the page never falls back to an unattested UmbraDB. A registration id the
-Warden doesn't know fails at phase 4 with `unknown dapp_id`. The verified session is kept until the library's TTL
-runs out (one hour), and the library verifies again when the channel drops. The activity log has one entry per
-verification, which lists each check. The first verification takes about 10 seconds, mostly waiting on the Warden.
+Warden doesn't know fails at phase 4 with `unknown dapp_id`. The activity log has one entry per verification, which
+lists each check. A verification takes 10 to 20 seconds, mostly waiting on the Warden.
+
+The enclave ends a session 5 minutes after its handshake, used or not. From 3 minutes on, the page's next call has a
+new session verified in full while the old one still carries calls, so an operation of many transactions does not wait.
+A session of 4 minutes is not used: a new one is verified before the call. A read whose session ended is sent again
+over a newly verified one.
 
 Neither the attestation host nor the Warden sends CORS headers, so the page's host relays them under `/tee/`. It
 relays only the paths the verifier uses. The relay sees public evidence and ciphertext. It can delay or drop them,

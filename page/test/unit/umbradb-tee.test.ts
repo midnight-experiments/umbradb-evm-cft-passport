@@ -8,9 +8,9 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { AttestationVerifier, type CheckResult, type LocalVerifier, type PhaseEvent } from '@veritee-io/attestation-verifier';
+import { AttestationVerifier, ChannelBindingError, type CheckResult, type LocalVerifier, type PhaseEvent } from '@veritee-io/attestation-verifier';
 import { buildFixtureEvidence, createMockDependencies, FIXTURE_CONFIG } from '@veritee-io/attestation-verifier/mocks';
-import { hostTransport, umbraGet, umbraPost, UmbraError, useUmbraTransport } from '../../src/umbradb-check.ts';
+import { hostTransport, readRetry, umbraGet, umbraPost, UmbraError, useUmbraTransport } from '../../src/umbradb-check.ts';
 import { AttestedUmbra, attestedIdentity, delegatedRegistry, hardwareChecks, phaseText, WARDEN_CHECKS, relayFetch, reportText, teeSettings, verifierConfig, type TeeSettings } from '../../src/umbradb-tee.ts';
 import { hostUmbradb } from '../../src/umbradb-wallet.ts';
 
@@ -43,6 +43,7 @@ test('the library\'s settings: the AKX server under /tee_attestation, AMD\'s roo
   assert.equal(c.akxServerUrl, 'https://attestation.preview.umbradb-tee.example/tee_attestation');
   assert.equal(c.wardenUrl, 'https://warden.example');
   assert.equal(c.applicationId, SETTINGS.applicationId);
+  assert.ok(c.sessionTtlMs! < 5 * 60_000, 'a session is not used for as long as the enclave keeps one');
   assert.ok(c.amdRootCertificates.length >= 2 && c.amdRootCertificates.every((p) => p.includes('BEGIN CERTIFICATE')));
   const local = verifierConfig({ ...SETTINGS, attestationUrl: 'http://127.0.0.1:9000', wardenUrl: 'http://127.0.0.1:9000/warden/' });
   assert.equal(local.akxServerUrl, 'https://127.0.0.1:9000/tee_attestation');
@@ -118,6 +119,92 @@ test('a failed verification sends nothing and is not kept: the next call verifie
   deps.wardenClient.simulateRejection = false;
   await umbraPost('/holdings/sessions/open', { credentials: [] }, {});
   assert.equal(deps.channelBinder.channels.length, 1);
+});
+
+test('a session is replaced before the enclave ends it, and calls go on over the old one meanwhile', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { deps, umbra } = mocked();
+  useUmbraTransport(umbra.transport, 'attested');
+  const channels = deps.channelBinder.channels;
+  const sent = () => channels.map((c) => c.requests.length);
+  await umbraGet('/chain/head', {});
+  t.mock.timers.tick(2 * 60_000);
+  await umbraGet('/chain/head', {});
+  assert.deepEqual(sent(), [2]);
+
+  t.mock.timers.tick(60_000);
+  const verify = deps.wardenClient.verifyAttestation.bind(deps.wardenClient);
+  let accept = () => {};
+  deps.wardenClient.verifyAttestation = async (...args) => {
+    await new Promise<void>((ok) => { accept = ok; });
+    return verify(...args);
+  };
+  await umbraGet('/chain/head', {});
+  await umbraGet('/chain/head', {});
+  assert.deepEqual(sent(), [4], 'no call waits for the new verification');
+  while (umbra.report!.establishedAt === 1_000_000) {
+    accept();
+    await new Promise((ok) => setTimeout(ok, 1));
+  }
+  await umbraGet('/chain/head', {});
+  assert.deepEqual(sent(), [4, 1], 'one new session, used once it is verified');
+
+  // A refused replacement is tried once and leaves the session in use as it is.
+  let refusals = 0;
+  deps.wardenClient.verifyAttestation = async () => (refusals++, { verified: false, detail: 'refused' });
+  t.mock.timers.tick(3 * 60_000);
+  await umbraGet('/chain/head', {});
+  await new Promise((ok) => setTimeout(ok, 20));
+  await umbraGet('/chain/head', {});
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.equal(refusals, 1);
+  assert.deepEqual(sent(), [4, 3]);
+});
+
+test('a read whose session the enclave dropped is sent again over a channel verified anew; a refusal and a POST are not', async () => {
+  const delays = readRetry.delaysMs;
+  readRetry.delaysMs = [1, 1];
+  try {
+    const { deps, umbra } = mocked();
+    useUmbraTransport(umbra.transport, 'attested');
+    const channels = deps.channelBinder.channels;
+    /** Makes the channel in use fail its next request as the library's own does, which leaves it unusable. */
+    const dropWith = (status: string) => {
+      const channel = channels.at(-1)!;
+      channel.request = async () => {
+        channel.simulateReboot();
+        throw new ChannelBindingError(`https://a.example/tee_attestation/proxy returned HTTP ${status}`);
+      };
+    };
+    await umbraGet('/chain/head', {});
+
+    dropWith('404 (unknown or expired session)');
+    await umbraGet('/chain/head', {});
+    assert.equal(channels.length, 2, 'one new channel');
+    assert.deepEqual(channels[1]!.requests, [{ method: 'GET', path: '/chain/head' }]);
+
+    dropWith('403 (path not in the deployment\'s proxy allowlist; session dropped)');
+    await assert.rejects(umbraGet('/shielded/manifest', {}), /failed/);
+    assert.equal(channels.length, 2, 'a refused path is not asked again');
+
+    await umbraGet('/chain/head', {});
+    dropWith('404 (unknown or expired session)');
+    await assert.rejects(umbraPost('/holdings', {}, {}), /failed/);
+    assert.equal(channels.length, 3, 'a POST is not sent again');
+
+    // The new verification counts as the first did: refused, the read stops there.
+    await umbraGet('/chain/head', {});
+    dropWith('404 (unknown or expired session)');
+    deps.wardenClient.simulateRejection = true;
+    let verifications = 0;
+    const verify = deps.wardenClient.verifyAttestation.bind(deps.wardenClient);
+    deps.wardenClient.verifyAttestation = (...args) => (verifications++, verify(...args));
+    await assert.rejects(umbraGet('/chain/head', {}), /Warden/i);
+    assert.equal(verifications, 1);
+    assert.equal(channels.length, 4, 'and nothing was sent');
+  } finally {
+    readRetry.delaysMs = delays;
+  }
 });
 
 test('the registry step reads nothing: it hands the Warden the registration id', async () => {

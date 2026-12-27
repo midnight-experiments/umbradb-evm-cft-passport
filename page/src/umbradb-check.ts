@@ -80,6 +80,11 @@ export function umbraGet<T>(path: string, query: Record<string, string>): Promis
   return umbraCall<T>({ method: 'GET', path, query: Object.entries(query) }, query);
 }
 
+/** A transport's error for a call that got no answer, though one sent again may; any other error it throws is final. */
+export class NoAnswerError extends Error {
+  override readonly name = 'NoAnswerError';
+}
+
 /**
  * The waits before a read is sent again, about 30 seconds in all: an operation of many transactions reads UmbraDB for
  * minutes, and a proxy's 502 or a busy server for a moment must not stop it half way.
@@ -100,8 +105,8 @@ async function sendRead(req: UmbraRequest): Promise<UmbraReply> {
       const r = await transport(req);
       if (!(await isPassing(r))) return r;
     } catch (e) {
-      // `fetch` throws a TypeError when no answer came; any other error (a refused attestation) is final.
-      if (!(e instanceof TypeError)) throw e;
+      // `fetch` throws a TypeError when no answer came. Any other error (a refused attestation) is final.
+      if (!(e instanceof TypeError || e instanceof NoAnswerError)) throw e;
     }
     await new Promise((resolve) => setTimeout(resolve, delay));
   }

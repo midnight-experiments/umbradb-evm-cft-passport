@@ -15,12 +15,14 @@
 // credentials. Neither the attestation host nor the Warden answers a browser origin, so the page's host relays them
 // (PAGE_HOST_TEE_*, under /tee/). The page gives the library the real URLs and a fetch that sends each one, and only
 // those, to its relay path. The relay sees the evidence, which is public, and the channel's ciphertext; it can delay
-// or drop them, never read or forge them. Any failure stops the call: nothing falls back to an unattested UmbraDB.
+// or drop them, never read or forge them. A refusal stops the call, and a read that got no answer is sent again over a
+// channel verified anew: nothing falls back to an unattested UmbraDB.
 
 import {
   AkxChannelBinder,
   AkxEvidenceProvider,
   AMD_ROOT_CERTIFICATES,
+  AttestationVerificationError,
   AttestationVerifier,
   expectedValuesFromPin,
   RealLocalVerifier,
@@ -35,7 +37,7 @@ import {
   type VerifierConfig,
 } from '@veritee-io/attestation-verifier';
 import { logCall } from './log.ts';
-import type { UmbraTransport } from './umbradb-check.ts';
+import { NoAnswerError, type UmbraTransport } from './umbradb-check.ts';
 
 /** What the page's host says of the attested UmbraDB (`/host/status`'s `umbradbTee`). */
 export interface TeeSettings {
@@ -55,6 +57,12 @@ export const registryUrl = (s: TeeSettings): string => `https://veritee.io/#expl
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const REQUEST_TIMEOUT_MS = 60_000;
+// The enclave forgets a session 5 minutes after its handshake, however much it is used, and a verification takes about
+// 20 seconds.
+/** From this age on, a session's replacement is verified while calls still go over it. */
+const RENEW_AFTER_MS = 3 * 60_000;
+/** From this age on, a session is not used: the library verifies anew before the call. */
+const SESSION_TTL_MS = 4 * 60_000;
 
 /** The settings, when `value` has every field in its form; otherwise null. */
 export function teeSettings(value: unknown): TeeSettings | null {
@@ -98,6 +106,7 @@ export function verifierConfig(s: TeeSettings): VerifierConfig {
     // A browser cannot pin a TLS certificate: the Warden is reached over the host's TLS, and its verdict is the
     // second opinion, after the page's own checks.
     wardenTlsCertificate: '',
+    sessionTtlMs: SESSION_TTL_MS,
   };
 }
 
@@ -265,21 +274,34 @@ export function attestedIdentity(r: VerificationReport, s: TeeSettings): Identit
 }
 
 /**
- * The attested UmbraDB: one verified session, established on first use (or by `verify`) and kept; the library
- * verifies again when its channel drops or its time is up. A failed verification is not kept, so the next call
- * verifies anew.
+ * Whether a failed call may succeed when it is sent again: the exchange failed on a verified channel (the enclave
+ * forgot the session, or did not answer), or a part of a new verification did not answer. The library drops the channel
+ * and verifies anew before the next call either way. A refusal is final: of the attestation, or of the path (403).
+ */
+function mayPass(e: unknown): boolean {
+  if (!(e instanceof AttestationVerificationError)) return false;
+  const text = e.cause instanceof Error ? `${e.message}: ${e.cause.message}` : e.message;
+  return e.phase === 'prove' ? !/returned HTTP 403\b/.test(text) : /failed to reach|returned HTTP 50[234]\b/.test(text);
+}
+
+/**
+ * The attested UmbraDB: one verified session, established on first use (or by `verify`) and kept, and replaced by a
+ * newly verified one before the enclave ends it; the library verifies again when its channel drops or its time is up.
+ * A failed verification is not kept, so the next call verifies anew.
  */
 export class AttestedUmbra {
   #session: Promise<VerifiedSession> | undefined;
-  /** The report of the session in use, once one is established; undefined before, and after a failure or close. */
-  #report: VerificationReport | undefined;
+  /** The session in use, once it is established; undefined before, and after a failure or close. */
+  #current: VerifiedSession | undefined;
+  /** When the session that was last to be replaced was established: one try for each. */
+  #renewed = 0;
   #listeners = new Set<(e: PhaseEvent) => void>();
 
   constructor(readonly settings: TeeSettings, private readonly verifier: AttestationVerifier = attestationVerifier(settings)) {}
 
   /** What the current session established, or undefined when no verified session is held. */
   get report(): VerificationReport | undefined {
-    return this.#report;
+    return this.#current?.report;
   }
 
   /** What the activity log and the kept session call this UmbraDB. */
@@ -299,31 +321,51 @@ export class AttestedUmbra {
 
   /** Sends one UmbraDB call over the attested channel. */
   readonly transport: UmbraTransport = async (req) => {
-    const session = await this.#established();
-    const r = await session.request(req.method === 'POST'
-      ? { method: 'POST', path: req.path, body: new TextEncoder().encode(req.body), headers: { 'content-type': 'application/json' }, timeoutMs: REQUEST_TIMEOUT_MS }
-      : { method: 'GET', path: req.path, query: req.query, timeoutMs: REQUEST_TIMEOUT_MS });
-    return new Response(new Uint8Array(r.body), { status: r.status, headers: r.headers });
+    try {
+      const session = await this.#established();
+      const r = await session.request(req.method === 'POST'
+        ? { method: 'POST', path: req.path, body: new TextEncoder().encode(req.body), headers: { 'content-type': 'application/json' }, timeoutMs: REQUEST_TIMEOUT_MS }
+        : { method: 'GET', path: req.path, query: req.query, timeoutMs: REQUEST_TIMEOUT_MS });
+      return new Response(new Uint8Array(r.body), { status: r.status, headers: r.headers });
+    } catch (e) {
+      throw mayPass(e) ? new NoAnswerError((e as Error).message, { cause: e }) : e;
+    }
   };
 
   /** Closes the kept session; the next call verifies again. */
   async close(): Promise<void> {
     const s = this.#session;
     this.#session = undefined;
-    this.#report = undefined;
+    this.#current = undefined;
     await s?.then((x) => x.close(), () => undefined);
   }
 
   #established(): Promise<VerifiedSession> {
     this.#session ??= this.#establish().then((session) => {
-      this.#report = session.report;
+      this.#current = session;
       return session;
     }, (e: unknown) => {
       this.#session = undefined;
-      this.#report = undefined;
+      this.#current = undefined;
       throw e;
     });
+    this.#renew();
     return this.#session;
+  }
+
+  /**
+   * Verifies the next session while the one in use still has time, and uses it from then on. When that fails, the one
+   * in use goes on to its end, and the verification before the call after it decides.
+   */
+  #renew(): void {
+    const old = this.#current;
+    if (!old || old.report.establishedAt === this.#renewed || Date.now() - old.report.establishedAt < RENEW_AFTER_MS) return;
+    this.#renewed = old.report.establishedAt;
+    void this.#establish().then((session) => {
+      if (this.#current !== old) return;
+      this.#session = Promise.resolve(session);
+      this.#current = session;
+    }, () => undefined);
   }
 
   async #establish(): Promise<VerifiedSession> {
