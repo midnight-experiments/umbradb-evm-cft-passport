@@ -10,16 +10,12 @@ import { StubWallet } from '../evm-stub.ts';
 import { openPage, opOutcome, standIn, startHost, type RunningHost, type StandIn } from './harness.ts';
 import type { Page } from './playwright.ts';
 
-let indexer: StandIn;
 let host: RunningHost;
 before(async () => {
-  // An indexer that knows no contract.
-  indexer = await standIn((_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{"contractAction":null}}'));
-  host = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0` });
+  host = await startHost();
 });
 after(async () => {
   await host.close();
-  await indexer.close();
 });
 
 /** A wallet whose account the test switches, which records each method asked and can hold `eth_requestAccounts`. */

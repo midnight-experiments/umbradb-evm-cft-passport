@@ -9,7 +9,6 @@ import { CompiledContract } from '@midnight-ntwrk/compact-js';
 import { deployContract } from '@midnight-ntwrk/midnight-js-contracts';
 import { FetchZkConfigProvider } from '@midnight-ntwrk/midnight-js-fetch-zk-config-provider';
 import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
-import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
 import { createLedger9MidnightProvider, createLedger9WalletProvider, type PrivateStateProvider } from '@midnight-ntwrk/midnight-js-types';
 import { createMidnightProviders } from '@midnight-ntwrk/midnight-js-utils';
 import * as ledger from '@midnightntwrk/ledger-v9';
@@ -17,10 +16,11 @@ import * as CftModule from 'cft-managed/contract/index.js';
 
 import { accountIdOf } from '../../src/cft/keys.ts';
 import { relayClient } from '../../src/relay-provider.ts';
+import { umbradbPublicDataProvider } from '../../vendor/umbradb-provider/index.ts';
 import { hexToBytes } from '../../vendor/passport/src/wallet/hex.js';
 
 export interface DeployTarget {
-  /** The page's host: circuit files under /zk/cft/, the indexer under /indexer. */
+  /** The page's host: circuit files under /zk/cft/, UmbraDB under /umbradb. */
   hostUrl: string;
   relayUrl: string;
   proofServer: string;
@@ -65,11 +65,7 @@ export async function deployToken(t: DeployTarget, fields: { name: string; symbo
   const zk = new FetchZkConfigProvider<string>(`${t.hostUrl}/zk/cft`, { fetchFunc: (u: string, i?: RequestInit) => globalThis.fetch(u, i) } as never);
   const relay = relayClient({ url: t.relayUrl, fetch: (u, i) => globalThis.fetch(u, i) });
   const keys = ledger.ZswapSecretKeys.fromSeed(getRandomValues(new Uint8Array(32)));
-  const publicDataProvider = indexerPublicDataProvider({
-    queryURL: `${t.hostUrl}/indexer`,
-    subscriptionURL: `${t.hostUrl.replace(/^http/, 'ws')}/indexer/ws`,
-    webSocket: WebSocket as never,
-  });
+  const publicDataProvider = umbradbPublicDataProvider({ url: `${t.hostUrl}/umbradb` });
   const providers = createMidnightProviders({
     privateStateProvider: memoryPrivateStateProvider(),
     publicDataProvider,
@@ -83,7 +79,7 @@ export async function deployToken(t: DeployTarget, fields: { name: string; symbo
         return ledger.Transaction.deserialize('signature', 'proof', 'binding', answer.tx);
       },
     } as never),
-    midnightProvider: createLedger9MidnightProvider(async (tx: { serialize(): Uint8Array }) => (await relay.submit(tx.serialize())) as never),
+    midnightProvider: publicDataProvider.keepSubmissions(createLedger9MidnightProvider(async (tx: { serialize(): Uint8Array }) => (await relay.submit(tx.serialize())) as never)),
     config: { networkId: t.networkId, ttlSeconds: 3600 },
   } as never);
   // The constructor reads no witness; the token's circuits are called by the page, with its own witnesses.
@@ -98,16 +94,12 @@ export async function deployToken(t: DeployTarget, fields: { name: string; symbo
     CompiledContract.withCompiledFileAssets(t.managedDir),
   );
   const authority = accountIdOf(getRandomValues(new Uint8Array(32)));
-  try {
-    const deployed = (await deployContract(providers, {
-      compiledContract: compiled,
-      args: [fields.name, fields.symbol, BigInt(fields.decimals), hexToBytes(authority)],
-      privateStateId: 'umbra-cft',
-      initialPrivateState: {},
-    } as never)) as { deployTxData: { public: { contractAddress: string; txId: string; txHash: string } } };
-    const pub = deployed.deployTxData.public;
-    return { address: String(pub.contractAddress), txId: String(pub.txId), txHash: String(pub.txHash), metadataAuthority: authority };
-  } finally {
-    await (publicDataProvider as unknown as { dispose?: () => Promise<void> }).dispose?.();
-  }
+  const deployed = (await deployContract(providers, {
+    compiledContract: compiled,
+    args: [fields.name, fields.symbol, BigInt(fields.decimals), hexToBytes(authority)],
+    privateStateId: 'umbra-cft',
+    initialPrivateState: {},
+  } as never)) as { deployTxData: { public: { contractAddress: string; txId: string; txHash: string } } };
+  const pub = deployed.deployTxData.public;
+  return { address: String(pub.contractAddress), txId: String(pub.txId), txHash: String(pub.txHash), metadataAuthority: authority };
 }

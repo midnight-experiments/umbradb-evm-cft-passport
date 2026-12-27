@@ -6,49 +6,38 @@
 // holds a live entry for it, and resolveEvmK256Counter finds that entry's use counter. Also reports the account's
 // device count and maintenance authority.
 //
-// Bundled like deploy-account.ts. Arguments: JSON `{ indexerHttp, indexerWs, passportDir, networkId, evmKeyFile,
-// address }`; an indexer that needs a key gets it from INDEXER_PROJECT_ID. Prints one line `RESULT {json}`.
+// Bundled like deploy-account.ts. Arguments: JSON `{ umbradbUrl, passportDir, networkId, evmKeyFile, address }`. Prints
+// one line `RESULT {json}`.
 
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 
 import { CompiledContract } from '@midnight-ntwrk/compact-js';
 
-import { CustodyAccount } from '@passport/src/wallet/account.ts';
-import { Contract } from '@passport/src/wallet/contract.ts';
+import { CustodyAccount } from '../../../vendor/passport/src/wallet/account.js';
+import { Contract } from '../../../vendor/passport/src/wallet/contract.js';
 import {
   SoftwareEvmWallet,
   evmK256DeviceFinds,
   resolveEvmK256Counter,
   restoreEvmK256Device,
-} from '@passport/src/wallet/signer-evm-k256.ts';
-import { makeWitnesses } from '@passport/src/wallet/witnesses.ts';
+} from '../../../vendor/passport/src/wallet/signer-evm-k256.js';
+import { makeWitnesses } from '../../../vendor/passport/src/wallet/witnesses.js';
 
-import { keyedIndexer } from '../helpers/keyed-indexer.ts';
 import { memoryPrivateStateProvider } from '../helpers/memory-private-state.ts';
 import { contractState, passportProviders, stack } from './stack.ts';
 
-const cjsRequire = createRequire(import.meta.url);
-const http = cjsRequire('node:http') as typeof import('node:http');
-http.globalAgent = new http.Agent({ keepAlive: false });
-
 const args = JSON.parse(process.argv[2]!) as {
-  indexerHttp: string;
-  indexerWs: string;
+  umbradbUrl: string;
   passportDir: string;
   networkId: string;
   evmKeyFile: string;
   address: string;
 };
-const indexer = keyedIndexer(args.indexerHttp, args.indexerWs);
-(globalThis as { WebSocket?: unknown }).WebSocket = indexer.WebSocket;
 
-const managed = `${args.passportDir}/contract/contracts/managed`;
-const accountZk = `${managed}/account`;
+const accountZk = `${args.passportDir}/contract/contracts/managed/account`;
 const providers: any = await passportProviders({
   networkId: args.networkId,
-  indexer,
-  managed,
+  umbradbUrl: args.umbradbUrl,
   accountZk,
   privateStateProvider: memoryPrivateStateProvider(),
 });
@@ -66,7 +55,7 @@ const account = await CustodyAccount.connect(providers, compiledContract, args.a
 const connectMs = Date.now() - t0;
 const restored = await restoreEvmK256Device({ wallet, network: args.networkId, accountIndex: 0, finds: evmK256DeviceFinds(account) });
 if (restored.ok !== true) {
-  process.stdout.write(`RESULT ${JSON.stringify({ address: args.address, connectMs, restored: restored, indexerRequests: indexer.counts })}\n`);
+  process.stdout.write(`RESULT ${JSON.stringify({ address: args.address, connectMs, restored })}\n`);
   process.exit(0);
 }
 const device = restored.value;
@@ -96,7 +85,6 @@ const result = {
     counter: String(authority.counter),
   },
   operations: state.operations().length,
-  indexerRequests: indexer.counts,
 };
 process.stdout.write(`RESULT ${JSON.stringify(result)}\n`);
 process.exit(0);

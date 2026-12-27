@@ -7,17 +7,14 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
 import { StubWallet } from '../evm-stub.ts';
-import { openPage, opOutcome, proofServerStandIn, relayStandIn, standIn, startHost, type RunningHost, type StandIn } from './harness.ts';
+import { openPage, opOutcome, proofServerStandIn, relayStandIn, startHost, type RunningHost } from './harness.ts';
 
-let indexer: StandIn;
 let host: RunningHost;
 before(async () => {
-  indexer = await standIn((_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{"contractAction":null}}'));
-  host = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0` });
+  host = await startHost();
 });
 after(async () => {
   await host.close();
-  await indexer.close();
 });
 
 /** Rows with the longest calls and results the page writes, built as `logCall` builds a row. */
@@ -25,7 +22,7 @@ const LONG_ROWS: [string, string, string][] = [
   ['proof', 'POST 127.0.0.1:21001/prove · activate_initial_device_with_evm_k256', 'proved · 123456 ms'],
   ['proof', 'page host · GET keys/activate_initial_device_with_evm_k256.prover', '200 · 608 MiB · 1234 ms'],
   ['relay', 'POST 127.0.0.1:21002/submit', 'submitted · 12345 ms'],
-  ['chain', 'indexer · contract actions (subscription)', '15 actions · 2345 ms'],
+  ['umbra', 'GET UmbraDB (attested) /chain/transaction', 'answered 404 · 2345 ms'],
   ['umbra', 'POST 127.0.0.1:21003/registrations', 'ok · 12 ms'],
 ];
 

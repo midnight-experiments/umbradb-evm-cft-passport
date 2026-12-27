@@ -1,12 +1,11 @@
-// Read-only, on Preprod: the page restores an existing Passport account through its host, Blockfrost's Preprod
-// indexer and UmbraDB, and keeps it across a reload without a new signature. Nothing is proved or submitted. The page's indexer
-// requests are held to five a second.
+// Read-only, on Preprod: the page restores an existing Passport account through its host and UmbraDB, and keeps it
+// across a reload without a new signature. Nothing is proved or submitted.
 //
 // Runs only with E2E_PREPROD=1 and:
 //   E2E_ACCOUNT            the account's contract address (64 hex)
 //   E2E_EVM_KEY_FILE       a file holding the hex secp256k1 key of a device of that account (read by the test only)
-//   PAGE_HOST_SECRETS_ENV_FILE  the env file the host reads PAGE_HOST_BLOCKFROST_PROJECT_ID from
-//   PAGE_HOST_UMBRADB_URL, or PAGE_HOST_TEE_*  the Preprod UmbraDB, passed to the page's host
+//   PAGE_HOST_UMBRADB_URL, or PAGE_HOST_TEE_* with PAGE_HOST_UMBRADB_PATHS_URL  the Preprod UmbraDB, passed to the
+//                          page's host
 //   E2E_SECRETS_ENV_FILE   (optional) mnemonics and project ids that must never appear in what the page sends or stores
 //   E2E_EVIDENCE_FILE      (optional) where the request counts are written as JSON
 
@@ -20,27 +19,24 @@ import {
   fullValue,
   hits,
   liveUmbradb,
-  mostInWindow,
   opOutcome,
   openPage,
-  paceIndexer,
   records,
   secretNeedles,
   sentText,
   startHost,
-  upstreamStarts,
+  umbradbRequests,
   waitForFullValue,
   type OpenPage,
   type RunningHost,
 } from './harness.ts';
 
 const enabled = process.env.E2E_PREPROD === '1';
-const PER_SECOND = 5;
 
 let host: RunningHost;
 before(async () => {
   if (!enabled) return;
-  host = await startHost({ PAGE_HOST_SECRETS_ENV_FILE: required('PAGE_HOST_SECRETS_ENV_FILE'), ...liveUmbradb() });
+  host = await startHost(liveUmbradb());
 });
 after(async () => {
   if (!enabled) return;
@@ -53,11 +49,8 @@ function required(name: string): string {
   return v;
 }
 
-const counts = () => ({ http: host.host.counts.indexerHttp, ws: host.host.counts.indexerWs, failed: host.host.counts.indexerFailed });
-const since = (a: ReturnType<typeof counts>) => {
-  const b = counts();
-  return { http: b.http - a.http, ws: b.ws - a.ws, failed: b.failed - a.failed };
-};
+const counts = () => umbradbRequests(host);
+const since = (a: Record<string, number>) => Object.fromEntries(Object.entries(counts()).map(([k, n]) => [k, n - a[k]!]));
 
 /** The outcome of the operation titled `title`, once it has finished or stopped. */
 async function outcomeOf(o: OpenPage, title: string, timeout = 600_000) {
@@ -71,7 +64,6 @@ test('restores an existing account read-only on Preprod; a reload asks for no si
   const stub = new StubWallet(BigInt(`0x${keyHex}`));
   const started = Date.now();
   const o = await openPage(host.url, stub);
-  await paceIndexer(o.context, PER_SECOND);
   try {
     // Restore: two signatures, the account read through the host.
     const atRestore = counts();
@@ -103,20 +95,16 @@ test('restores an existing account read-only on Preprod; a reload asks for no si
     assert.equal(hits(needles, await dumpStorage(o.page)), 0, 'none in the browser storage');
     assert.equal(hits(needles, (await o.page.textContent('#entries')) ?? ''), 0, 'none in the Activity log');
     assert.equal(hits(needles, host.log.join('\n')), 0, 'none in the host log');
-    assert.equal(o.requests.filter((r) => /project_id/i.test(r.url)).length, 0);
+    assert.deepEqual(o.requests.filter((r) => /\/indexer|project_id/i.test(r.url)).map((r) => r.url), [], 'no indexer request');
     assert.deepEqual(o.consoleErrors, []);
 
-    const starts = upstreamStarts(host);
-    const most = mostInWindow(starts);
-    assert.ok(most <= PER_SECOND, `at most ${PER_SECOND} indexer requests in any second (saw ${most})`);
     const evidence = {
       test: 'page restores a Preprod account read-only through its host',
       date: new Date(started).toISOString(),
       seconds: Math.round((Date.now() - started) / 1000),
       inboxReadable,
       signatures: { personal_sign: stub.count('personal_sign'), eth_signTypedData_v4: stub.count('eth_signTypedData_v4') },
-      indexerRequests: { restore: restoreRequests, reload: reloadRequests, total: counts() },
-      mostIndexerRequestsInOneSecond: most,
+      umbradbRequests: { restore: restoreRequests, reload: reloadRequests, total: counts() },
       secretHits: 0,
     };
     if (process.env.E2E_EVIDENCE_FILE) writeFileSync(process.env.E2E_EVIDENCE_FILE, `${JSON.stringify(evidence, null, 2)}\n`);

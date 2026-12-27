@@ -30,9 +30,6 @@ export default defineConfig({
     alias: {
       'passport-managed': managed,
       'cft-managed': cftManaged,
-      // midnight-js's indexer provider imports `{ WebSocket }` from isomorphic-ws, whose browser build has only a
-      // default export.
-      'isomorphic-ws': resolve(here, 'src', 'ws-shim.ts'),
       buffer: resolve(here, 'node_modules', 'buffer', 'index.js'),
       'node:buffer': resolve(here, 'node_modules', 'buffer', 'index.js'),
     },
@@ -45,7 +42,7 @@ export default defineConfig({
       '@midnight-ntwrk/midnight-js-contracts',
       '@midnight-ntwrk/midnight-js-types',
       '@midnight-ntwrk/midnight-js-utils',
-      '@midnight-ntwrk/midnight-js-indexer-public-data-provider',
+      '@midnight-ntwrk/midnight-js-protocol',
       '@midnight-ntwrk/midnight-js-http-client-proof-provider',
       '@midnight-ntwrk/midnight-js-fetch-zk-config-provider',
       '@noble/curves',

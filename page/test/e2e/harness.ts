@@ -1,5 +1,5 @@
-// The browser tests' harness: the page's host in this process, stand-ins for the relay, the proof server, the indexer
-// and UmbraDB that record every request, Chromium (Playwright) with the EIP-1193 stub injected, and dumps of what the
+// The browser tests' harness: the page's host in this process, stand-ins for the relay, the proof server and
+// UmbraDB that record every request, Chromium (Playwright) with the EIP-1193 stub injected, and dumps of what the
 // page sent and stored. The host needs an UmbraDB: a test that names none gets a stand-in that knows no contract.
 //
 // Settings (environment):
@@ -48,13 +48,13 @@ export interface RunningHost {
   close(): Promise<void>;
 }
 
-/** The host's UmbraDB settings: a forwarded UmbraDB, or the four of one in a TEE. */
-export const UMBRADB_SETTINGS = ['PAGE_HOST_UMBRADB_URL', 'PAGE_HOST_TEE_ATTESTATION_URL', 'PAGE_HOST_TEE_WARDEN_URL', 'PAGE_HOST_TEE_APPLICATION_ID', 'PAGE_HOST_TEE_REGISTRATION_ID'];
+/** The host's UmbraDB settings: a forwarded UmbraDB, or the four of one in a TEE and a plain one for Merkle paths. */
+export const UMBRADB_SETTINGS = ['PAGE_HOST_UMBRADB_URL', 'PAGE_HOST_TEE_ATTESTATION_URL', 'PAGE_HOST_TEE_WARDEN_URL', 'PAGE_HOST_TEE_APPLICATION_ID', 'PAGE_HOST_TEE_REGISTRATION_ID', 'PAGE_HOST_UMBRADB_PATHS_URL'];
 
 /** The UmbraDB settings of this environment, for a test on a real network; throws when none is set. */
 export function liveUmbradb(): Record<string, string> {
   const out = Object.fromEntries(UMBRADB_SETTINGS.filter((k) => process.env[k]?.trim()).map((k) => [k, process.env[k]!.trim()]));
-  if (Object.keys(out).length === 0) throw new Error('set PAGE_HOST_UMBRADB_URL, or PAGE_HOST_TEE_*: the page reads its accounts\' coins from UmbraDB');
+  if (Object.keys(out).length === 0) throw new Error('set PAGE_HOST_UMBRADB_URL, or PAGE_HOST_TEE_*: the page reads the chain from UmbraDB');
   return out;
 }
 
@@ -151,15 +151,15 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
 };
 
 /**
- * UmbraDB's chain routes as an UmbraDB that knows no contract: no deploy, no recorded state, no block. `answer` may
+ * UmbraDB's chain routes as an UmbraDB that knows no contract: no deploy, no state, no block. `answer` may
  * answer a request first (it returns true when it did); any other route gets UmbraDB's 404.
  */
 export function umbraStandIn(answer: (req: Seen, res: ServerResponse) => boolean = () => false): Promise<StandIn> {
   return standIn((req, res) => {
     if (answer(req, res)) return;
     const path = req.path.split('?')[0];
-    if (req.method === 'GET' && path === '/contracts/deploy') {
-      return json(res, 404, { error: { code: 'contract-not-found', message: 'no applied deploy at or below the committed height created the contract' } });
+    if (req.method === 'GET' && (path === '/contracts/deploy' || path === '/contracts/state')) {
+      return json(res, 404, { error: { code: 'contract-not-found', message: 'no block at or below the committed height deployed the contract' } });
     }
     if (req.method === 'GET' && path === '/contracts/states') return json(res, 200, { height: '1000', hash: `0x${'00'.repeat(32)}`, states: [], nextCursor: null });
     if (req.method === 'GET' && path === '/chain/blocks') return json(res, 200, { from: '0', to: '1000', next: null, blocks: [] });
@@ -241,7 +241,7 @@ export async function openPage(url: string, stub: StubWallet, settings?: Partial
     if (m.type() !== 'error') return;
     // UmbraDB answers 404 (contract-not-found) for an address it knows no deploy of, which the page reads as "no
     // contract there"; Chromium still logs the status. Any other 404 counts.
-    const notDeployed = m.text().includes('status of 404') && new URL(m.location().url || 'about:blank', url).pathname === '/umbradb/contracts/deploy';
+    const notDeployed = m.text().includes('status of 404') && /^\/umbradb\/contracts\/(?:deploy|state)$/.test(new URL(m.location().url || 'about:blank', url).pathname);
     if (!notDeployed) consoleErrors.push(m.text());
   });
   page.on('pageerror', (e) => consoleErrors.push(`pageerror: ${e.message}`));
@@ -364,46 +364,8 @@ export function sentText(o: OpenPage): string {
   return [...o.requests.map((r) => `${r.method} ${r.url}\n${JSON.stringify(r.headers)}\n${r.body}`), ...o.wsSent].join('\n');
 }
 
-// ── Pacing and timing of indexer requests ──────────────────────────────────
-
-/**
- * Holds the page's indexer POSTs so that at most `perSecond` start in any one-second window (a test against a shared
- * upstream). Subscriptions are not held; their openings are counted from the host's log.
- */
-export async function paceIndexer(context: BrowserContext, perSecond: number): Promise<void> {
-  const started: number[] = [];
-  let queue = Promise.resolve();
-  await context.route('**/indexer', (route) => {
-    queue = queue.then(async () => {
-      for (;;) {
-        const now = Date.now();
-        while (started.length && now - started[0]! >= 1000) started.shift();
-        if (started.length < perSecond) break;
-        await new Promise((r) => setTimeout(r, 1000 - (now - started[0]!) + 5));
-      }
-      started.push(Date.now());
-    });
-    return queue.then(() => route.continue());
-  });
-}
-
-/** When the host started each upstream indexer request (POSTs from their logged duration; subscriptions when opened). */
-export function upstreamStarts(h: RunningHost): number[] {
-  const out: number[] = [];
-  h.log.forEach((line, i) => {
-    const post = /^indexer \S+ (?:\d+|failed after) (\d+) ms$/.exec(line);
-    if (post) out.push(h.logAt[i]! - Number(post[1]));
-    else if (line === 'indexer subscription opened') out.push(h.logAt[i]!);
-  });
-  return out.sort((a, b) => a - b);
-}
-
-/** The most of `times` (ms) that fall in any window of `windowMs`. */
-export function mostInWindow(times: number[], windowMs = 1000): number {
-  let most = 0;
-  for (let i = 0, j = 0; j < times.length; j++) {
-    while (times[j]! - times[i]! >= windowMs) i++;
-    most = Math.max(most, j - i + 1);
-  }
-  return most;
+/** The requests the page's host sent to UmbraDB in this run, over the attested channel or not, for a run's evidence. */
+export function umbradbRequests(h: RunningHost): Record<string, number> {
+  const { umbradb, umbradbFailed, tee, teeFailed } = h.host.counts;
+  return { umbradb, umbradbFailed, tee, teeFailed };
 }

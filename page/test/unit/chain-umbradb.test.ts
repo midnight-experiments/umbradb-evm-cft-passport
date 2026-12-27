@@ -12,7 +12,7 @@ import { hostTransport, UmbraError, useUmbraTransport, type UmbraReply, type Umb
 const ADDRESS = 'ab'.repeat(32);
 const OTHER = `0x${'cd'.repeat(32)}`;
 const h32 = (b: string) => `0x${b.repeat(32)}`;
-const reply = (status: number, body: unknown): UmbraReply => ({ status, text: JSON.stringify(body) });
+const reply = (status: number, body: unknown): UmbraReply => new Response(JSON.stringify(body), { status });
 
 /** A transport that records each GET (path and query) and answers with `answer`. */
 function recording(answer: (path: string, q: Record<string, string>) => UmbraReply) {

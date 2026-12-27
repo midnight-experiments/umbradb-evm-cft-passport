@@ -1,6 +1,7 @@
-// Client drivers that must use another project's packages (Passport PR 188, cft-client): bundled with esbuild into a
-// directory whose node_modules links to that project's own, so the driver and the project's code share one copy of
-// every package (two copies of the onchain runtime refuse each other's objects). The driver prints `RESULT {json}`.
+// Client drivers that run a compiled contract of another build (Passport PR 188, cft-client): bundled with esbuild into
+// a directory whose node_modules links to the page's own, so the driver, the contract and the UmbraDB provider share
+// one copy of every package (two copies of the onchain runtime refuse each other's objects), midnight-js with the
+// page's patches. The driver prints `RESULT {json}`.
 
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, lstatSync, mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
@@ -8,15 +9,13 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TEST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-/** The page's own esbuild (vite's): only the binary is used, never its packages. */
-const ESBUILD = path.resolve(TEST_DIR, '..', '..', 'node_modules', '.bin', 'esbuild');
+const NODE_MODULES = path.resolve(TEST_DIR, '..', '..', 'node_modules');
+const ESBUILD = path.join(NODE_MODULES, '.bin', 'esbuild');
 
 export interface BundleOptions {
   /** The driver, relative to page/test/relay. */
   entry: string;
   outDir: string;
-  /** The node_modules the bundle runs against. */
-  nodeModules: string;
   alias?: Record<string, string>;
 }
 
@@ -25,7 +24,7 @@ export function bundleDriver(o: BundleOptions): string {
   const link = path.join(o.outDir, 'node_modules');
   // The link of an earlier bundle in the same directory (lstat: the link itself, never the directory it points to).
   if (lstatSync(link, { throwIfNoEntry: false })) unlinkSync(link);
-  symlinkSync(o.nodeModules, link);
+  symlinkSync(NODE_MODULES, link);
   const out = path.join(o.outDir, `${path.basename(o.entry, '.ts')}.mjs`);
   execFileSync(
     ESBUILD,
@@ -45,11 +44,10 @@ export function bundleDriver(o: BundleOptions): string {
   return out;
 }
 
-/** Bundles a Passport driver (`passport/<name>.ts`) against the Passport tree `passportDir` (built with passport-port/):
- *  `@passport` is its `contract/`. */
+/** Bundles a Passport driver (`passport/<name>.ts`) with the page's Passport client (`vendor/passport`) and the account
+ *  contract compiled in the Passport tree `passportDir` (built with passport-port/). */
 export function passportBundle(passportDir: string, entry: string, outDir: string): string {
-  const contract = path.join(passportDir, 'contract');
-  return bundleDriver({ entry, outDir, nodeModules: path.join(contract, 'node_modules'), alias: { '@passport': contract } });
+  return bundleDriver({ entry, outDir, alias: { 'passport-managed': path.join(passportDir, 'contract', 'contracts', 'managed') } });
 }
 
 /** Runs a bundled driver and returns its RESULT object; its output is appended to `logFile`. */

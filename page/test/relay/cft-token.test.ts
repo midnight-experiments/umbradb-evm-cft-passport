@@ -1,6 +1,6 @@
 // A CftToken deploy and register from cft-client (midnight-js 5.0.1, ledger-v9 1.0.2, Compact 0.36.1, the user's proof
 // server), balanced and submitted by a running relay: both are accepted, each included transaction is the one the
-// relay balanced, and the fee paid is at most what its DUST spends declare. The relay's fee policy itself is
+// relay balanced, and its DUST spends declare at least its fee at the prices of its block. The relay's fee policy itself is
 // midnight-relay's to test. Needs TEST_RELAY_URL and the rest of helpers/env.ts, and cft-client's build in
 // TEST_CFT_CLIENT_DIR (README.md in this folder).
 
@@ -11,8 +11,8 @@ import { after, before, describe, it } from 'node:test';
 
 import { bundleDriver, runDriver } from './helpers/driver.ts';
 import { relayTarget, workDir } from './helpers/env.ts';
-import { declaredIn } from './helpers/fees.ts';
-import { dust, includedTx } from './helpers/indexer.ts';
+import { declaredIn, feeAt } from './helpers/fees.ts';
+import { dust, parametersBefore, storedTx } from './helpers/umbradb.ts';
 
 const env = relayTarget();
 const cftClientDir = env?.cftClientDir ?? '';
@@ -30,7 +30,8 @@ interface DriverResult {
     unboundBytes: number;
     balanceMs: number;
     ttlLeftAfterBalanceMs: number;
-    finalizedBytes: number;
+    /** The relay's answer, base64. */
+    finalized: string;
     submitMs: number;
     txId: string;
     txHash: string;
@@ -47,8 +48,9 @@ describe('a cft-client (midnight-js 5.0.1, ledger-v9 1.0.2) contract through the
     driver = bundleDriver({
       entry: 'cft/deploy-token.ts',
       outDir: path.join(run, 'bundle'),
-      nodeModules: path.join(cftClientDir, 'node_modules'),
-      alias: { '@cft': cftClientDir },
+      // cft-client's configuration takes the network ids' names from the wallet SDK's umbrella package, which the page
+      // does not have: they come from this one.
+      alias: { '@cft': cftClientDir, '@midnightntwrk/wallet-sdk': '@midnightntwrk/wallet-sdk-abstractions' },
     });
   });
 
@@ -62,29 +64,31 @@ describe('a cft-client (midnight-js 5.0.1, ledger-v9 1.0.2) contract through the
       {
         relayUrl: env!.relayUrl,
         token: env!.token,
-        indexerHttp: env!.indexerHttp,
-        indexerWs: env!.indexerWs,
+        umbradbUrl: env!.umbradbUrl,
         userProofServer: env!.userProofServer,
         cftClientDir,
-        workDir: run,
         networkId: env!.networkId,
       },
       path.join(run, 'driver.log'),
     );
-    results.driver = r;
+    results.driver = { ...r, transactions: undefined };
     assert.match(r.deploy.status, /SucceedEntirely/);
     assert.equal(r.register.refused, undefined, `the register call was refused: ${r.register.cause ?? r.register.refused}`);
     assert.match(r.register.status ?? '', /SucceedEntirely/);
     assert.equal(r.transactions.length, 2);
     const indexed = [];
     for (const t of r.transactions) {
-      const x = await includedTx(env!.indexerHttp, t.txId);
-      assert.equal(x.status, 'SUCCESS');
-      assert.equal(x.hash, t.txHash, 'the transaction balanced is the one included');
-      const declared = declaredIn(x.raw);
-      assert.ok(declared > 0n, 'the relay added a DUST spend');
-      assert.ok(x.feeSpecks <= declared, 'the fee paid is at most the fee declared');
-      indexed.push({ ...t, feeDust: dust(x.feeSpecks), declaredFeeDust: dust(declared), height: x.height });
+      const { finalized, ...record } = t;
+      const bytes = new Uint8Array(Buffer.from(finalized, 'base64'));
+      const x = await storedTx(env!.umbradbUrl, t.txId);
+      const declared = declaredIn(bytes);
+      assert.equal(x.outcome, 'success');
+      assert.equal(x.hash, declared.hash, 'the transaction balanced is the one included');
+      assert.equal(t.txHash, declared.hash, 'the relay names the transaction it answers');
+      assert.ok(declared.specks > 0n, 'the relay added a DUST spend');
+      const fee = feeAt(bytes, await parametersBefore(env!.umbradbUrl, x.height));
+      assert.ok(fee <= declared.specks, 'the fee at the block\'s prices is at most the fee declared');
+      indexed.push({ ...record, finalizedBytes: bytes.length, feeDust: dust(fee), declaredFeeDust: dust(declared.specks), height: x.height });
     }
     results.indexed = indexed;
   });

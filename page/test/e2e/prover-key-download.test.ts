@@ -23,22 +23,19 @@ import { RATE, startSlowLink } from './slow-link.ts';
 
 const PAGE = fileURLToPath(new URL('../../', import.meta.url));
 
-let indexer: StandIn;
 let host: RunningHost;
 let slow: Awaited<ReturnType<typeof startSlowLink>>;
 let circuits: string;
 before(async () => {
   if (!process.env.CFT_DIR) throw new Error('set CFT_DIR to the UmbraCft build');
   circuits = join(process.env.CFT_DIR, 'contract', 'managed');
-  indexer = await standIn((_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{"contractAction":null}}'));
-  host = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0`, PAGE_HOST_BLOCKFROST_PROJECT_ID: 'standinBlockfrostKeyForCftTests01' });
+  host = await startHost();
   // The host names itself in its Host header check; the forwarder sends the host's own Host header.
   slow = await startSlowLink(host.url);
 });
 after(async () => {
   await slow.close();
   await host.close();
-  await indexer.close();
 });
 
 const size = (path: string) => statSync(join(circuits, path)).size;

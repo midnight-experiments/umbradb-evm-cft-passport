@@ -120,8 +120,8 @@ export async function hostSettings(fetchFn: typeof fetch = (u, i) => globalThis.
 
 /**
  * The relay's network when it is not the page's, else undefined. A Passport device and its privacy keys are derived
- * with the page's network id, so an account made or restored under another network than the relay's (and the page
- * host's indexer) is enrolled under the wrong id. `relayNetwork` is the relay's `/status` networkId; a relay that does
+ * with the page's network id, so an account made or restored under another network than the relay's (and
+ * UmbraDB's) is enrolled under the wrong id. `relayNetwork` is the relay's `/status` networkId; a relay that does
  * not say is taken to agree.
  */
 export function otherRelayNetwork(configured: string, relayNetwork: unknown): string | undefined {

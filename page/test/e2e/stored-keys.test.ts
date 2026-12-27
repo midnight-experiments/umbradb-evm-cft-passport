@@ -21,7 +21,6 @@ import { startSlowLink } from './slow-link.ts';
 const PAGE = fileURLToPath(new URL('../../', import.meta.url));
 type Bundle = typeof import('../../src/zk-fetch.ts') & typeof import('../../src/key-store.ts') & typeof import('../../src/log.ts');
 
-let indexer: StandIn;
 let host: RunningHost;
 let slow: Awaited<ReturnType<typeof startSlowLink>>;
 let script: string;
@@ -30,8 +29,7 @@ let keyBytes: number;
 before(async () => {
   if (!process.env.CFT_DIR) throw new Error('set CFT_DIR to the UmbraCft build');
   keyBytes = statSync(join(process.env.CFT_DIR, 'contract', 'managed', 'keys', 'transfer.prover')).size;
-  indexer = await standIn((_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{"contractAction":null}}'));
-  host = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0`, PAGE_HOST_BLOCKFROST_PROJECT_ID: 'standinBlockfrostKeyForCftTests01' });
+  host = await startHost();
   slow = await startSlowLink(host.url);
   // The page pins this hash at build time from the same build.
   const manifest = new Uint8Array(await (await fetch(`${host.url}/zk/cft/compiler/contract-manifest.json`)).arrayBuffer());
@@ -48,7 +46,6 @@ before(async () => {
 after(async () => {
   await slow.close();
   await host.close();
-  await indexer.close();
 });
 
 const zkBytes = () => host.host.counts.zkBytes;

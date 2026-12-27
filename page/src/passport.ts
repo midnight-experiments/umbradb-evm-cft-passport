@@ -538,7 +538,11 @@ export class Session {
       await this.preflight(true);
       logMark(`Withdraw ${amount} ${tokenSymbol(colorHex)}`);
       const color = hexToBytes(colorHex);
-      await account.putCoin({ nonce: hexToBytes(coin.nonceHex), color, value: BigInt(coin.value), mtIndex: BigInt(coin.mtIndex!) });
+      const held = { nonce: hexToBytes(coin.nonceHex), color, value: BigInt(coin.value) };
+      await account.putCoin({ ...held, mtIndex: BigInt(coin.mtIndex!) });
+      // Before the wallet is asked: without the coin's Merkle path there is nothing to approve.
+      op.state(0, 'reading', 'reading the coin');
+      await this.pp.readSpendState({ position: Number(coin.mtIndex), commitment: contractCoinCommitment(held, account.address), contract: account.address });
 
       op.state(0, 'signing', 'signing');
       onTx({

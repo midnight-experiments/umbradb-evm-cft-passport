@@ -35,7 +35,7 @@ import {
   type VerifierConfig,
 } from '@veritee-io/attestation-verifier';
 import { logCall } from './log.ts';
-import type { UmbraReply, UmbraTransport } from './umbradb-check.ts';
+import type { UmbraTransport } from './umbradb-check.ts';
 
 /** What the page's host says of the attested UmbraDB (`/host/status`'s `umbradbTee`). */
 export interface TeeSettings {
@@ -298,12 +298,12 @@ export class AttestedUmbra {
   }
 
   /** Sends one UmbraDB call over the attested channel. */
-  readonly transport: UmbraTransport = async (req): Promise<UmbraReply> => {
+  readonly transport: UmbraTransport = async (req) => {
     const session = await this.#established();
     const r = await session.request(req.method === 'POST'
       ? { method: 'POST', path: req.path, body: new TextEncoder().encode(req.body), headers: { 'content-type': 'application/json' }, timeoutMs: REQUEST_TIMEOUT_MS }
       : { method: 'GET', path: req.path, query: req.query, timeoutMs: REQUEST_TIMEOUT_MS });
-    return { status: r.status, text: new TextDecoder().decode(r.body) };
+    return new Response(new Uint8Array(r.body), { status: r.status, headers: r.headers });
   };
 
   /** Closes the kept session; the next call verifies again. */

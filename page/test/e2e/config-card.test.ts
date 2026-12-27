@@ -14,19 +14,15 @@ const SITE = {
   PAGE_HOST_NETWORK: 'undeployed',
 };
 
-let indexer: StandIn;
 let host: RunningHost;
 let siteHost: RunningHost;
 before(async () => {
-  // An indexer that knows no contract.
-  indexer = await standIn((_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":{"contractAction":null}}'));
-  host = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0` });
-  siteHost = await startHost({ PAGE_HOST_INDEXER_HTTP: `${indexer.url}/api/v0`, ...SITE });
+  host = await startHost();
+  siteHost = await startHost(SITE);
 });
 after(async () => {
   await host.close();
   await siteHost.close();
-  await indexer.close();
 });
 
 const isOpen = (o: OpenPage) => o.page.evaluate(() => (document.getElementById('cfgBox') as HTMLDetailsElement).open);

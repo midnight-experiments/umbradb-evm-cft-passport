@@ -9,6 +9,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "postinstall": "node scripts/apply-patches.mjs",
     "build": "vite build",
     "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json && tsc -p host/tsconfig.json",
     "host": "node --disable-warning=ExperimentalWarning host/src/main.ts",
@@ -31,11 +32,12 @@
     "@midnight-ntwrk/midnight-js-contracts": "5.0.1",
     "@midnight-ntwrk/midnight-js-fetch-zk-config-provider": "5.0.1",
     "@midnight-ntwrk/midnight-js-http-client-proof-provider": "5.0.1",
-    "@midnight-ntwrk/midnight-js-indexer-public-data-provider": "5.0.1",
+    "@midnight-ntwrk/midnight-js-protocol": "5.0.1",
     "@midnight-ntwrk/midnight-js-types": "5.0.1",
     "@midnight-ntwrk/midnight-js-utils": "5.0.1",
     "@midnightntwrk/ledger-v9": "1.0.2",
     "@midnightntwrk/wallet-sdk-address-format": "4.0.1",
+    "@midnightntwrk/wallet-sdk-umbradb-sync": "https://github.com/midnight-experiments/umbra-midnight-wallet-poc/releases/download/umbradb-sync-0.0.1/midnightntwrk-wallet-sdk-umbradb-sync-0.0.1.tgz",
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "2.2.0",
     "@noble/hashes": "2.2.0",
@@ -44,8 +46,15 @@
     "rxjs": "7.8.2"
   },
   "devDependencies": {
+    "@midnight-ntwrk/midnight-js-node-zk-config-provider": "5.0.1",
+    "@midnightntwrk/wallet-sdk-abstractions": "3.0.0",
+    "@midnightntwrk/wallet-sdk-dust-wallet": "5.1.0",
+    "@midnightntwrk/wallet-sdk-facade": "5.0.1",
+    "@midnightntwrk/wallet-sdk-hd": "4.0.0",
+    "@midnightntwrk/wallet-sdk-shielded": "4.0.1",
+    "@midnightntwrk/wallet-sdk-unshielded-wallet": "4.0.1",
+    "@scure/bip39": "2.2.0",
     "@types/node": "22.20.0",
-    "@types/ws": "8.18.1",
     "playwright-core": "1.65.2",
     "typescript": "5.9.3",
     "vite": "7.3.8",

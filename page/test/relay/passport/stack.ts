@@ -1,19 +1,19 @@
-// The Passport drivers' client stack: midnight-js 5.0.1 providers (ledger-v9 1.0.2, compact-runtime 0.21.0) for a
-// Passport tree built with passport-port/ (Compact 0.36.1), the contract-state read, and the proof gate on host load.
+// The Passport drivers' client stack: midnight-js 5.0.1 providers (ledger-v9 1.0.2, compact-runtime 0.21.0) that read
+// the chain from UmbraDB, for a Passport tree built with passport-port/ (Compact 0.36.1), the contract-state read, and
+// the proof gate on host load.
 
 import { loadavg } from 'node:os';
 
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
 import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
-import { indexerPublicDataProvider } from '@midnight-ntwrk/midnight-js-indexer-public-data-provider';
 import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
 import { createLedger9MidnightProvider, createLedger9WalletProvider } from '@midnight-ntwrk/midnight-js-types';
 import { createMidnightProviders } from '@midnight-ntwrk/midnight-js-utils';
 import * as ledger from '@midnightntwrk/ledger-v9';
 
-import type { KeyedIndexer } from '../helpers/keyed-indexer.ts';
+import { umbradbPublicDataProvider } from '../../../vendor/umbradb-provider/index.ts';
 
-export const stack = 'midnight-js 5.0.1';
+export const stack = 'midnight-js 5.0.1, UmbraDB';
 
 /** The client side of the relay: keys the relay never sees the secrets of, and the relay's two steps as bytes. */
 export interface RelayClientSide {
@@ -27,9 +27,7 @@ export interface RelayClientSide {
 
 export interface StackOptions {
   networkId: string;
-  indexer: KeyedIndexer;
-  /** `<passport>/contract/contracts/managed`. */
-  managed: string;
+  umbradbUrl: string;
   /** `<passport>/contract/contracts/managed/account`. */
   accountZk: string;
   privateStateProvider: unknown;
@@ -42,13 +40,10 @@ export interface StackOptions {
 /** midnight-js providers for the account contract; with `client`, the wallet and the submission are the relay's. */
 export async function passportProviders(o: StackOptions): Promise<any> {
   const zkConfigProvider = new NodeZkConfigProvider<string>(o.accountZk);
+  const publicDataProvider = umbradbPublicDataProvider({ url: o.umbradbUrl });
   const reads = {
     privateStateProvider: o.privateStateProvider,
-    publicDataProvider: indexerPublicDataProvider({
-      queryURL: o.indexer.httpUrl,
-      subscriptionURL: o.indexer.wsUrl,
-      webSocket: o.indexer.WebSocket as any,
-    }),
+    publicDataProvider,
     zkConfigProvider,
     config: { networkId: o.networkId, ttlSeconds: 3600 },
   };
@@ -65,7 +60,7 @@ export async function passportProviders(o: StackOptions): Promise<any> {
         return ledger.Transaction.deserialize('signature', 'proof', 'binding', await c.balance(tx.serialize(), ttl));
       },
     } as any),
-    midnightProvider: createLedger9MidnightProvider(async (tx: any) => (await c.submit(tx.serialize())) as any),
+    midnightProvider: publicDataProvider.keepSubmissions(createLedger9MidnightProvider(async (tx: any) => (await c.submit(tx.serialize())) as any)),
   } as any);
 }
 

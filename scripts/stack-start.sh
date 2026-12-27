@@ -11,7 +11,7 @@
 #
 # The config file is a copy of scripts/stack.conf.example. Everything this script starts is listed in
 # <STACK_DIR>/started; scripts/stack-stop.sh removes exactly that. If a step fails, this script removes what it has
-# started. It never reads the secrets file and never prints a secret: the page's host reads it itself.
+# started. It needs no secret: only the deposit (scripts/stack-deposit.sh) has one.
 set -euo pipefail
 
 . "$(cd "$(dirname "$0")" && pwd)/stack-lib.sh"
@@ -27,15 +27,14 @@ node_major=$(node -p 'process.versions.node.split(".")[0]')
 docker info >/dev/null 2>&1 || die "Docker does not answer (is it running? set DOCKER_CONTEXT in the config if you use several contexts)"
 
 [ -n "$RELAY_URL" ] || die "$CONF does not set RELAY_URL, the running relay that pays the fees"
-[ -f "$SECRETS_FILE" ] || die "SECRETS_FILE: no file at $SECRETS_FILE"
-node -e 'process.exit(require("fs").statSync(process.argv[1]).mode & 0o077 ? 1 : 0)' "$SECRETS_FILE" ||
-  die "SECRETS_FILE can be read by other users; run: chmod 600 $SECRETS_FILE"
 [ -f "$PAGE_DIST/index.html" ] || die "PAGE_DIST: no built page at $PAGE_DIST (build it: see docs/runbook.md)"
 [ -d "$PASSPORT_DIR/contract/contracts/managed/account" ] || die "PASSPORT_DIR: no compiled account contract under $PASSPORT_DIR"
 [ -d "$CFT_DIR/contract/managed" ] || die "CFT_DIR: no compiled UmbraCft under $CFT_DIR"
 [ -d "$REPO/page/node_modules" ] || die "page has no node_modules: run npm ci in $REPO/page"
 [ -n "${UMBRADB_URL:-}${UMBRADB_TEE_ATTESTATION_URL:-}" ] ||
-  die "$CONF sets no UmbraDB: set UMBRADB_URL, or the four UMBRADB_TEE_* values; the page reads its accounts' coins from it"
+  die "$CONF sets no UmbraDB: set UMBRADB_URL, or the four UMBRADB_TEE_* values and UMBRADB_PATHS_URL; the page reads the chain from it"
+[ -z "${UMBRADB_TEE_ATTESTATION_URL:-}" ] || [ -n "${UMBRADB_PATHS_URL:-}" ] ||
+  die "$CONF sets UMBRADB_TEE_* without UMBRADB_PATHS_URL, a plain UmbraDB of $NETWORK_ID for the Merkle path of a coin to withdraw"
 
 mkdir -p "$STACK_DIR"
 chmod 700 "$STACK_DIR"
@@ -152,11 +151,10 @@ alive() { # <name> <pid>
 
 start_node page-host "$REPO/page" "$REPO/page/host/src/main.ts" '--disable-warning=ExperimentalWarning' -- \
   PASSPORT_DIR="$PASSPORT_DIR" CFT_DIR="$CFT_DIR" PAGE_HOST_DIST="$PAGE_DIST" PAGE_HOST_ADDRESS=127.0.0.1 \
-  PAGE_HOST_PORT="$PAGE_PORT" PAGE_HOST_INDEXER_HTTP="$INDEXER_HTTP" PAGE_HOST_INDEXER_WS="$INDEXER_WS" \
-  PAGE_HOST_SECRETS_ENV_FILE="$SECRETS_FILE" \
+  PAGE_HOST_PORT="$PAGE_PORT" \
   PAGE_HOST_PROOF_SERVER="http://127.0.0.1:$USER_PROOF_PORT" PAGE_HOST_RELAY="$RELAY_URL" \
   PAGE_HOST_NETWORK="$NETWORK_ID" \
-  PAGE_HOST_UMBRADB_URL="${UMBRADB_URL:-}" \
+  PAGE_HOST_UMBRADB_URL="${UMBRADB_URL:-}" PAGE_HOST_UMBRADB_PATHS_URL="${UMBRADB_PATHS_URL:-}" \
   PAGE_HOST_TEE_ATTESTATION_URL="${UMBRADB_TEE_ATTESTATION_URL:-}" PAGE_HOST_TEE_WARDEN_URL="${UMBRADB_TEE_WARDEN_URL:-}" \
   PAGE_HOST_TEE_APPLICATION_ID="${UMBRADB_TEE_APPLICATION_ID:-}" PAGE_HOST_TEE_REGISTRATION_ID="${UMBRADB_TEE_REGISTRATION_ID:-}"
 HOST_PID=$LAST_PID
@@ -194,7 +192,7 @@ trap - EXIT INT TERM
 
 say ""
 if [ "$synced" = "true" ]; then
-  say "The relay's wallet is synced: $(relay_field 'j.balances.dust') DUST, shielded address $(relay_field 'j.addresses.shielded')"
+  say "The relay's wallet is synced: $(relay_field 'j.balances.dust') DUST"
 else
   say "The relay's wallet is still syncing. The page's operations wait until it is synced: watch $RELAY_URL/status."
 fi

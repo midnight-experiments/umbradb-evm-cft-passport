@@ -4,10 +4,11 @@ A web page where a MetaMask user opens a Midnight Passport account, holds shield
 network's standard confidential fungible tokens, on Midnight Preprod. MetaMask sends no transaction: it signs, a relay
 pays every fee, and the balances are read back in MetaMask through an Ethereum JSON-RPC.
 
-![The user's machine holds the EVM wallet, the page and the user's proof server; the page host, the relay and UmbraDB sit behind a TLS reverse proxy; the Midnight network has a node and an indexer](docs/architecture.svg)
+![The user's machine holds the EVM wallet, the page and the user's proof server; the page host, the relay and UmbraDB sit behind a TLS reverse proxy; UmbraDB and the relay reach the Midnight network's node](docs/architecture.svg)
 
 - **MetaMask sends no transaction**: the page builds each one and the user's own proof server proves it.
 - **The relay pays the DUST fee** and submits.
+- **The chain is read from UmbraDB alone**, with midnight-js's UmbraDB provider: no midnight-indexer, and no key.
 - **Balances in MetaMask**: UmbraDB shows them as an Ethereum JSON-RPC network. The page reaches a real UmbraDB,
   attested in a TEE when the site configures one, and sends it read-only viewing keys only after the user has checked
   what it runs ([docs/page.md](docs/page.md#umbradb-in-the-evm-wallet)).
@@ -27,8 +28,8 @@ pays every fee, and the balances are read back in MetaMask through an Ethereum J
 
 On one computer it needs Docker, Node 24 or later, and about 20 GB of memory for Docker: Passport's largest proofs use
 about 17 GiB. It also needs a Passport build and an UmbraCft build with their proving keys, a running
-[midnight-relay](https://github.com/midnight-experiments/midnight-relay) on Preprod, a Blockfrost project id, a
-Preprod UmbraDB, and a browser with MetaMask.
+[midnight-relay](https://github.com/midnight-experiments/midnight-relay) on Preprod, a Preprod UmbraDB, and a browser
+with MetaMask.
 [docs/runbook.md](docs/runbook.md) prepares each of them, step by step. Then:
 
 ```sh
@@ -47,11 +48,10 @@ first:
 
 | Setting | What it is |
 |---|---|
-| `SECRETS_FILE` | A file of mode 600 with the page host's Blockfrost project id, and the deposit wallet's mnemonic for story 2 |
 | `PASSPORT_DIR`, `CFT_DIR` | The Passport build and the UmbraCft build, each compiled with its proving keys |
 | `RELAY_URL` | The running midnight-relay that pays every fee; it must allow the page's origins and require no token |
-| `NODE_WS` | A Midnight Preprod node's WebSocket URL, for the story 2 deposit only |
-| `UMBRADB_URL`, `UMBRADB_TEE_*` | Required, one or the other: the UmbraDB the page reads its accounts' coins from and the EVM wallet card uses, plain or attested in a TEE |
+| `UMBRADB_URL`, `UMBRADB_TEE_*` | Required, one or the other: the UmbraDB the page reads the chain from and the EVM wallet card uses, plain or attested in a TEE. One in a TEE also needs `UMBRADB_PATHS_URL` |
+| `NODE_WS`, `SECRETS_FILE` | For the story 2 deposit only: a Midnight Preprod node's WebSocket URL, and a file of mode 600 with the deposit wallet's mnemonic |
 | `PAGE_PORT`, `USER_PROOF_PORT` | The page's and the proof server's ports on 127.0.0.1: 18480 and 18483 |
 
 `scripts/stack.conf.example` describes every setting; [docs/deployment.md](docs/deployment.md) has the addresses and

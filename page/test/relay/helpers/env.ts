@@ -12,8 +12,8 @@ export interface RelayTarget {
   /** Its bearer token, when it requires one (TEST_RELAY_TOKEN_FILE). */
   token?: string;
   networkId: string;
-  indexerHttp: string;
-  indexerWs: string;
+  /** An UmbraDB of the same network, with mod-chain, core-tx-identifiers and mod-contracts. */
+  umbradbUrl: string;
   /** The user's proof server: it proves every contract circuit. */
   userProofServer: string;
   /** Passport PR 188 built with passport-port/ (Compact 0.36.1), with its proving keys. */
@@ -38,8 +38,7 @@ export function relayTarget(): RelayTarget | undefined {
     relayUrl,
     token: e.TEST_RELAY_TOKEN_FILE ? readFileSync(e.TEST_RELAY_TOKEN_FILE, 'utf8').trim() : undefined,
     networkId: e.TEST_NETWORK_ID?.trim() || 'undeployed',
-    indexerHttp: need('TEST_INDEXER_HTTP'),
-    indexerWs: need('TEST_INDEXER_WS'),
+    umbradbUrl: need('TEST_UMBRADB_URL').replace(/\/+$/, ''),
     userProofServer: need('TEST_USER_PROOF_SERVER'),
     passportDir: e.TEST_PASSPORT_DIR?.trim() || undefined,
     cftClientDir: e.TEST_CFT_CLIENT_DIR?.trim() || undefined,
@@ -52,19 +51,4 @@ export function workDir(base: string, name: string): string {
   const d = path.join(base, name);
   mkdirSync(d, { recursive: true });
   return d;
-}
-
-/** `KEY=value` lines (an optional `export`, optional matching quotes), as midnight-relay reads its secrets file. */
-export function parseEnvFile(text: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === '' || line.startsWith('#')) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (!m) continue;
-    let value = m[2]!;
-    if (value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.at(-1) === value[0]) value = value.slice(1, -1);
-    out.set(m[1]!, value);
-  }
-  return out;
 }

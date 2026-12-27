@@ -42,11 +42,8 @@ export class UmbraError extends Error {
   }
 }
 
-/** UmbraDB's answer to one call: its HTTP status and body. */
-export interface UmbraReply {
-  status: number;
-  text: string;
-}
+/** UmbraDB's answer to one call. */
+export type UmbraReply = Response;
 
 /** One call to UmbraDB: a POST with a JSON body, or a GET with a query. */
 export type UmbraRequest =
@@ -57,12 +54,9 @@ export type UmbraRequest =
 export type UmbraTransport = (req: UmbraRequest) => Promise<UmbraReply>;
 
 /** Through the page's host: `path` under `/umbradb`. */
-export const hostTransport: UmbraTransport = async (req) => {
-  const res = req.method === 'POST'
-    ? await fetch(`/umbradb${req.path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: req.body })
-    : await fetch(`/umbradb${req.path}${req.query.length ? `?${new URLSearchParams(req.query)}` : ''}`);
-  return { status: res.status, text: await res.text() };
-};
+export const hostTransport: UmbraTransport = (req) => (req.method === 'POST'
+  ? fetch(`/umbradb${req.path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: req.body })
+  : fetch(`/umbradb${req.path}${req.query.length ? `?${new URLSearchParams(req.query)}` : ''}`));
 
 let transport: UmbraTransport = hostTransport;
 let via = '';
@@ -86,19 +80,66 @@ export function umbraGet<T>(path: string, query: Record<string, string>): Promis
   return umbraCall<T>({ method: 'GET', path, query: Object.entries(query) }, query);
 }
 
+/**
+ * The waits before a read is sent again, about 30 seconds in all: an operation of many transactions reads UmbraDB for
+ * minutes, and a proxy's 502 or a busy server for a moment must not stop it half way.
+ */
+export const readRetry = { delaysMs: [1000, 2000, 4000, 8000, 15_000] };
+
+/** An answer that a later try may change: a proxy without its server (502, 504), or a busy server (503). */
+async function isPassing(r: UmbraReply): Promise<boolean> {
+  if (r.status === 502 || r.status === 504) return true;
+  // An UmbraDB that has read no block yet also answers 503, which its callers know.
+  return r.status === 503 && !(await r.clone().text()).includes('no-committed-height');
+}
+
+/** Sends a read through the transport in use, and again after a failure that may pass; the last answer is the caller's. */
+async function sendRead(req: UmbraRequest): Promise<UmbraReply> {
+  for (const delay of readRetry.delaysMs) {
+    try {
+      const r = await transport(req);
+      if (!(await isPassing(r))) return r;
+    } catch (e) {
+      // `fetch` throws a TypeError when no answer came; any other error (a refused attestation) is final.
+      if (!(e instanceof TypeError)) throw e;
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+  return transport(req);
+}
+
+const callText = (req: UmbraRequest): string => `${req.method} UmbraDB${via ? ` (${via})` : ''} ${req.path}`;
+
+/** The last call midnight-js's provider made: the same one again is a poll, logged once. */
+let lastFetched = '';
+
+/**
+ * A `fetch` for midnight-js's UmbraDB provider (vendor/umbradb-provider): each GET goes through the transport in use,
+ * whatever host its URL names.
+ */
+export async function umbraFetch(url: string): Promise<Response> {
+  const { pathname, searchParams } = new URL(url);
+  const req: UmbraRequest = { method: 'GET', path: pathname, query: [...searchParams] };
+  const call = pathname + searchParams;
+  if (call === lastFetched) return sendRead(req);
+  lastFetched = call;
+  return logged('umbra', callText(req), Object.fromEntries(searchParams), () => sendRead(req), (r) => [r.ok ? 'ok' : `answered ${r.status}`]);
+}
+
 async function umbraCall<T>(req: UmbraRequest, shown: unknown): Promise<T> {
-  return logged('umbra', `${req.method} UmbraDB${via ? ` (${via})` : ''} ${req.path}`, shown, async () => {
-    const res = await transport(req);
+  return logged('umbra', callText(req), shown, async () => {
+    const res = await (req.method === 'GET' ? sendRead(req) : transport(req));
+    const text = await res.text();
     let json: T & { error?: { code?: string; message?: string } | string };
     try {
-      json = JSON.parse(res.text) as typeof json;
+      json = JSON.parse(text) as typeof json;
     } catch {
       json = {} as typeof json;
     }
     if (res.status < 200 || res.status > 299) {
       const e = json.error;
       const code = typeof e === 'object' ? e?.code : undefined;
-      const why = typeof e === 'string' ? e : e ? `${e.code ?? ''}${e.code && e.message ? ': ' : ''}${e.message ?? ''}` : res.text.slice(0, 200);
+      const why = typeof e === 'string' ? e : e ? `${e.code ?? ''}${e.code && e.message ? ': ' : ''}${e.message ?? ''}` : text.slice(0, 200);
       throw new UmbraError(res.status, code, `${res.status} ${why}`);
     }
     return json;
