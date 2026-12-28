@@ -6,7 +6,7 @@
 export { compileChecked } from '../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/dist/platform/wasm.js';
 export { masksAt } from '../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/dist/private/masks.js';
 export { readRecords } from '../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/dist/private/private-call.js';
-export { isHeightLost, PassReads } from '../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/dist/private/reads.js';
+export { isHeightBusy, isHeightLost, PassReads } from '../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/dist/private/reads.js';
 export { readFileRange, readFileTail } from '../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/dist/umbradb/files.js';
 export { HttpClient } from '../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/dist/umbradb/http.js';
 export { createMeter } from '../node_modules/@midnightntwrk/wallet-sdk-umbradb-sync/dist/umbradb/meter.js';

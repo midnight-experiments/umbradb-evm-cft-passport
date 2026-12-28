@@ -5,7 +5,7 @@
 //
 // The compiled account contract comes from the Passport build. The bundle's directory gets a node_modules link to the
 // page's packages, so the script, the page's Passport client and the UmbraDB provider share one copy of every package
-// (two copies of the onchain runtime refuse each other's objects), midnight-js with the page's patches.
+// (two copies of the onchain runtime refuse each other's objects).
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
