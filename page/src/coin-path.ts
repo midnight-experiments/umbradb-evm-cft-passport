@@ -20,6 +20,7 @@ import {
   HttpClient,
   instantiateIpirClient,
   IPIR_SP_1,
+  isHeightBusy,
   isHeightLost,
   ledgerTreeHash,
   masksAt,
@@ -56,7 +57,7 @@ export interface OwnedCoin {
 
 /** A path is read within a second or two; a server that has not reached the coin's block is asked again until then. */
 const TIMEOUT_MS = 90_000;
-/** Newer heights taken when UmbraDB lets go of one while it is read. */
+/** Newer heights taken when UmbraDB lets go of one while it is read, or has no room to prepare it again. */
 const TRIES = 3;
 const MANIFEST_BYTES = 4 * 1024 * 1024;
 
@@ -123,7 +124,7 @@ export async function readCoinPath(source: PathSource, coin: OwnedCoin): Promise
         entry.done(`${requests} requests`, { height: manifest.height, bytesUp, bytesDown });
         return path;
       } catch (e) {
-        if (!isHeightLost(e) || tries === TRIES) throw e;
+        if (!(isHeightLost(e) || isHeightBusy(e)) || tries === TRIES) throw e;
       }
     }
   } catch (e) {

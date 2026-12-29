@@ -17,8 +17,8 @@ Made here:
   the contract owns (a Passport withdrawal) needs that coin's Merkle path in it; without the option the state is empty.
 - Relative imports end in .ts, not .js.
 
-The two patches in ../../patches/ (with scripts/apply-patches.mjs) are copied from the same commit; they make a
-finalized-transaction record's tx optional in midnight-js 5.0.1.
+It needs the midnight-js-contracts and midnight-js-types of https://github.com/midnight-experiments/midnight-js, whose
+finalized-transaction record has an optional tx.
 
 SHA-256 of every file of the copy (shasum -a 256, from this folder):
 3ff053ce99ba4100e5a5afdacbb4f97476f96365525ce9ee77cfee1e3f7118a6  ./era.ts

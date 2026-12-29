@@ -20,8 +20,9 @@ const wasm = async () => new Uint8Array(readFileSync(new URL('../../node_modules
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
 const random = globalThis.crypto.getRandomValues;
+let n = 0;
 beforeEach(() => {
-  let n = 0;
+  n = 0;
   globalThis.crypto.getRandomValues = ((a: Uint8Array) => {
     const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
     for (let i = 0; i < b.length; i += 32) b.set(createHash('sha256').update(`coin-path ${n++}`).digest().subarray(0, Math.min(32, b.length - i)), i);
@@ -84,4 +85,34 @@ test('a changed answer to the private read is refused', async () => {
     return body;
   });
   await assert.rejects(readCoinPath({ baseUrl: BASE, genesis: recorded.genesis, wasm, fetch: changed.fetch }, recorded.coin));
+});
+
+/** UmbraDB as recorded, once the first private read was refused with `code`. */
+function busyOnce(code: 'server-busy' | 'height-busy') {
+  let refused = false;
+  return umbradb((call, body) => {
+    // A second read draws the recorded one's random bytes again, but for the first, which seeds the client once.
+    if (call.path.endsWith('/manifest') && refused) n = 1;
+    if (call.method !== 'POST' || refused) return body;
+    refused = true;
+    return Response.json({ error: { code } }, { status: 503, headers: { 'retry-after': '0' } });
+  });
+}
+const count = (made: { call: string }[], call: RegExp) => made.filter((m) => call.test(m.call)).length;
+
+test('a private read refused as server-busy is sent again as it was', async () => {
+  const u = busyOnce('server-busy');
+  const path = await readCoinPath({ baseUrl: BASE, genesis: recorded.genesis, wasm, fetch: u.fetch }, recorded.coin);
+  assert.equal(Buffer.from(path.nodes.at(-1)!).toString('hex'), recorded.root);
+  const [first, second] = u.made.filter((m) => m.call.startsWith('POST'));
+  assert.equal(sha256(second!.sent!), sha256(first!.sent!));
+  assert.equal(count(u.made, /manifest$/), 1);
+});
+
+test('a private read refused as height-busy is made again at the newest height', async () => {
+  const u = busyOnce('height-busy');
+  const path = await readCoinPath({ baseUrl: BASE, genesis: recorded.genesis, wasm, fetch: u.fetch }, recorded.coin);
+  assert.equal(Buffer.from(path.nodes.at(-1)!).toString('hex'), recorded.root);
+  assert.equal(count(u.made, /^POST/), 2);
+  assert.equal(count(u.made, /manifest$/), 2);
 });

@@ -3,8 +3,9 @@
 The page is a static web app. Its host, a small Node server on 127.0.0.1, serves the built page and the circuit files
 of the page's two contracts (the Passport account and the confidential token), and forwards the page's chain reads to
 UmbraDB. The page uses no midnight-indexer, and the host holds no key: midnight-js reads through its UmbraDB provider
-(`page/vendor/umbradb-provider/`), and the two patches in `page/patches/`, applied by `npm ci`, let it work without a
-transaction's bytes, which UmbraDB does not keep.
+(`page/vendor/umbradb-provider/`). `midnight-js-contracts` and `midnight-js-types` are the release files of
+[midnight-js for UmbraDB](https://github.com/midnight-experiments/midnight-js), which work without a transaction's
+bytes: UmbraDB does not keep them.
 
 ## What it needs
 
@@ -245,8 +246,8 @@ the tree in groups of 256 coins: the page downloads the public list of the group
 reads the coin's group with a private read, which does not tell UmbraDB, or the host, which group it is. It checks the
 path against the coin's own commitment and the tree's root, then writes the ledger state that holds it
 (`page/src/coin-path.ts`, `page/src/zswap-state.ts`). A read takes one to two seconds. The private read comes from
-[`@midnightntwrk/wallet-sdk-umbradb-sync`](https://github.com/midnight-experiments/umbra-midnight-wallet-poc), one release file
-that `package-lock.json` pins by its hash.
+[`@midnightntwrk/wallet-sdk-umbradb-sync`](https://github.com/midnight-experiments/midnight-wallet), one release file
+that `package-lock.json` pins by its hash. A read UmbraDB refuses because it is busy is sent again, within 90 seconds.
 
 **A network MetaMask saved under the old paths.** A network added before the routes were named by area holds the RPC
 URL `<publicUrl>/holdings-evm-rpc/v1/rpc/<session token>`, which answers 404. Delete that network in MetaMask's network

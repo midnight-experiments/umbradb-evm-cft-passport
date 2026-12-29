@@ -1,7 +1,7 @@
 // Client drivers that run a compiled contract of another build (Passport PR 188, cft-client): bundled with esbuild into
 // a directory whose node_modules links to the page's own, so the driver, the contract and the UmbraDB provider share
-// one copy of every package (two copies of the onchain runtime refuse each other's objects), midnight-js with the
-// page's patches. The driver prints `RESULT {json}`.
+// one copy of every package (two copies of the onchain runtime refuse each other's objects). The driver prints
+// `RESULT {json}`.
 
 import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, lstatSync, mkdirSync, symlinkSync, unlinkSync } from 'node:fs';
