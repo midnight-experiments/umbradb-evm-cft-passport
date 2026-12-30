@@ -30,7 +30,7 @@ import { contractCoinCommitment, contractCoinNullifier, contractDeploy, emptySca
 import { InjectedWallet, WalletRejected, requestAccount, type Eip1193 } from './eip1193.ts';
 import { logMark } from './log.ts';
 import { encKeyPairFromSignature } from './privacy-keys.ts';
-import { compiledAccount, nowProving, onTx, pageProviders, proofServerAnswers, relayStatus, type PageProviders } from './providers.ts';
+import { compiledAccount, nowProving, onTx, pageProviders, proofServerAnswers, relayStatus, takeProofFailure, type PageProviders } from './providers.ts';
 import { otherRelayNetwork, proofServerCommand, type Settings } from './settings.ts';
 import { shortAddress } from './short.ts';
 import { DATABASE_PREFIX, PageStore, databaseName, indexedDbPrivateStateProvider } from './storage.ts';
@@ -128,6 +128,10 @@ export function explain(e: unknown): Error {
   const message = e instanceof Error ? e.message : String(e);
   if (/not deterministic/.test(message)) {
     return new PageError('Your wallet signed the privacy-key request twice with different signatures, so it cannot control a Passport account. Nothing was deployed.');
+  }
+  if (/proveTx rejected|Proof Server/.test(message)) {
+    const failure = takeProofFailure();
+    if (failure) return new PageError(failure.message, failure.dockerLine);
   }
   if (/refused before proving/.test(message)) return new PageError(`The signature came from another address than your connected one: ${message.replace(/^signer: /, '')}. Nothing was proved or submitted.`);
   return e instanceof Error ? e : new Error(message);

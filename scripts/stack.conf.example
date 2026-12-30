@@ -40,21 +40,21 @@ UMBRADB_URL=
 # which must belong to the application id. Then the page reaches UmbraDB over the attested channel; the page's host
 # only relays. A new deployment has a new registration id. Write it as veritee.io keys it: staging:<id> for a
 # registration in the staging registry, the bare id for production. The values below are the umbradb-preprod and umbradb-preview
-# deployments on the staging Warden, verified on 2026-12-22. Each deployment has its own application id. Use the one on
+# deployments on the staging Warden, verified on 2026-12-29. Each deployment has its own application id. Use the one on
 # the stack's network.
 UMBRADB_TEE_ATTESTATION_URL=
 UMBRADB_TEE_WARDEN_URL=
 UMBRADB_TEE_APPLICATION_ID=
 UMBRADB_TEE_REGISTRATION_ID=
-#   UMBRADB_TEE_ATTESTATION_URL=https://attestation.preprod.umbradb-tee.zkdojo.com
+#   UMBRADB_TEE_ATTESTATION_URL=https://attestation.preprod-tee.umbradb.com
 #   UMBRADB_TEE_WARDEN_URL=https://staging.warden.wastedp.io
 #   UMBRADB_TEE_APPLICATION_ID=dc9abfe42f01b35fec8c6ec6a551332553b6fff773f2b97f989d953939fcd5e6
-#   UMBRADB_TEE_REGISTRATION_ID=staging:f3d03b2eaa92d150d4522ceda6c27b20e814caa8c98f750231b47eed2a79ce39
+#   UMBRADB_TEE_REGISTRATION_ID=staging:561743e6484ccd4c8396bf0a212c7af51ce13358da22c9461c1c4ec38280a12e
 # or, for preview:
-#   UMBRADB_TEE_ATTESTATION_URL=https://attestation.preview.umbradb-tee.zkdojo.com
+#   UMBRADB_TEE_ATTESTATION_URL=https://attestation.preview-tee.umbradb.com
 #   UMBRADB_TEE_WARDEN_URL=https://staging.warden.wastedp.io
 #   UMBRADB_TEE_APPLICATION_ID=3a27bec420283cb82841c0da13cc0dd1f0163bc975a8a695fa3991df88a28be0
-#   UMBRADB_TEE_REGISTRATION_ID=staging:671353fc528f0d9f136d50254b24e4f2dbd1bbcbb6696dfb7d5d58dea32ce00c
+#   UMBRADB_TEE_REGISTRATION_ID=staging:807ea3eea90719dc7397b19400002e4335f924bb45af451addf6ba4a36e45147
 
 # With UMBRADB_TEE_*, required: a plain UmbraDB of the same network, for the Merkle path of a coin to withdraw (public
 # data, read privately, which the attested channel does not carry). The page sends it no key. The deposit wallet syncs
