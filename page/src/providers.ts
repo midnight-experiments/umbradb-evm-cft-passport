@@ -29,6 +29,7 @@ import { logCall, logged } from './log.ts';
 import { KeyStore, type StoredSummary } from './key-store.ts';
 import { hostZkConfigProvider, type OneCircuitZkConfigProvider } from './prover-keys.ts';
 import { relayClient } from './relay-provider.ts';
+import { describeProofFailure, type ProofFailure } from './proof-failure.ts';
 import type { Settings } from './settings.ts';
 import { umbraFetch } from './umbradb-check.ts';
 import { zswapStateOf } from './zswap-state.ts';
@@ -45,6 +46,17 @@ export const zkBase = (kind: ZkKind): string => `${location.origin}/zk/${kind}`;
 let proving = 'transaction';
 export function nowProving(label: string): void {
   proving = label;
+}
+
+// midnight-js hands on a proof provider's failure only as a redacted copy ("proveTx rejected the transaction"), so the
+// page keeps its own account of the last one here, for explain() in passport.ts.
+let proofFailure: ProofFailure | undefined;
+
+/** The last proof failure, once: explain() takes it when midnight-js reports that proveTx rejected a transaction. */
+export function takeProofFailure(): ProofFailure | undefined {
+  const f = proofFailure;
+  proofFailure = undefined;
+  return f;
 }
 
 /** Calls the page makes while one operation runs: the relay's answers and the proofs. */
@@ -110,6 +122,9 @@ export interface PageProviders {
   readSpendState(coin: OwnedCoin): Promise<void>;
 }
 
+/** How long one request to the proof server may take. */
+const PROOF_TIMEOUT_MS = 60 * 60 * 1000;
+
 /** How often a wait for a transaction asks UmbraDB again; a block is made every 6 seconds. */
 const POLL_MS = 2000;
 
@@ -131,14 +146,20 @@ export function pageProviders(settings: Settings, privateStateProvider: PrivateS
   const relay = relayClient({ url: settings.relayUrl, fetch: (u, i) => globalThis.fetch(u, i) });
   const relayHost = settings.relayUrl ? new URL(settings.relayUrl).host : '(no relay set)';
 
-  const proofs = httpClientProofProvider({ url: settings.proofServer, zkConfigProvider: zk });
+  // midnight-js cancels a proof request after 5 minutes by default; a withdrawal sends a 571 MB prover key and is
+  // proved for longer than that, so each request gets an hour.
+  const proofs = httpClientProofProvider({ url: settings.proofServer, zkConfigProvider: zk, timeout: PROOF_TIMEOUT_MS });
   const proofProvider = {
     supportedEras: proofs.supportedEras,
     proveTx: (tx: unknown, config?: unknown) => {
       const label = proving;
       events.proving?.(label);
+      proofFailure = undefined;
       return logged('proof', `POST ${new URL(settings.proofServer).host}/prove · ${label}`, { circuit: label, keyMaterial: 'prover key, verifier key, IR (from the page host)' },
-        () => proofs.proveTx(tx as never, config as never), () => ['proved']);
+        () => proofs.proveTx(tx as never, config as never).catch((e: unknown) => {
+          proofFailure = describeProofFailure(e, settings.proofServer, label, PROOF_TIMEOUT_MS);
+          throw e;
+        }), () => ['proved']);
     },
   };
 

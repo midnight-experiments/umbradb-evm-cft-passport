@@ -108,3 +108,36 @@ test('midnight-js gets the state of the contract whose coin is spent, and an emp
   assert.deepEqual(await read(OURS), Buffer.from(written));
   assert.deepEqual(await read(OTHER), Buffer.from(new ledger.ZswapChainState().serialize()));
 });
+
+test('over a TEE\'s attested channel, which passes back no header but Content-Type, midnight-js still reads a contract\'s state', async () => {
+  const era = 2_001_100;
+  const block = { height: '7', hash: `0x${'07'.repeat(32)}`, protocolVersion: era };
+  const state = new ContractState().serialize();
+  const parameters = `0x${Buffer.from(ledger.LedgerParameters.initialParameters().serialize()).toString('hex')}`;
+  const asked: string[] = [];
+  // UmbraDB 0.20's state route: the bytes, with both blocks in headers, unless asked `format=json`.
+  const umbradb = async (url: string): Promise<Response> => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname === '/contracts/state') {
+      asked.push(searchParams.toString());
+      if (searchParams.get('format') === 'json') {
+        return Response.json({ block, state: { ...block, bytes: `0x${Buffer.from(state).toString('hex')}` }, parameters });
+      }
+      const at = Object.fromEntries(['Block', 'State'].flatMap((w) => [[`X-Umbra-${w}-Height`, block.height], [`X-Umbra-${w}-Hash`, block.hash], [`X-Umbra-${w}-Version`, String(era)]]));
+      return new Response(new Uint8Array(state), { headers: { 'content-type': 'application/octet-stream', ...at } });
+    }
+    if (pathname === '/chain/parameters') return Response.json({ ...block, parameters });
+    return Response.json(block);
+  };
+  const channel = async (url: string): Promise<Response> => {
+    const r = await umbradb(url);
+    return new Response(await r.arrayBuffer(), { status: r.status, headers: { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream' } });
+  };
+  const provider = umbradbPublicDataProvider({ url: 'https://umbradb.invalid', fetch: channel });
+  const read = await provider.queryContractState(OURS as never);
+  assert.ok(read, 'the state is read');
+  assert.equal(read.contractState.era, 'v9');
+  assert.deepEqual(Buffer.from(read.contractState.serialize()), Buffer.from(state), 'the state\'s bytes');
+  assert.equal(read.protocolVersion, era, 'the block, from the JSON body');
+  assert.ok(asked.length > 0 && asked.every((q) => new URLSearchParams(q).get('format') === 'json'), `every state read asks format=json: ${asked.join(' | ')}`);
+});

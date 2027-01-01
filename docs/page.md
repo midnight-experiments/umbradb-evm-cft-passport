@@ -280,8 +280,10 @@ Nothing of the user's is sent during verification: the keys go only in step 2, a
 UmbraDB's session routes then go over that channel, encrypted to the enclave: `sessions/open`, `holdings`,
 `sessions/close`, `bind` and `tokens`. On the TEE deployment, `sessions/open` exists only there. MetaMask still
 calls the RPC URL that `bind` gives, on UmbraDB's public site. The page's chain reads (`/contracts/…`, `/chain/…`) go
-over the same channel, so the deployment's proxy allowlist must admit them. The Merkle paths (`/shielded/…`) do not:
-the deployments of 12-22 refuse those routes, so the host reads them from `PAGE_HOST_UMBRADB_PATHS_URL`, as public
+over the same channel, so the deployment's proxy allowlist must admit them. The proxy passes back no response header
+but `Content-Type`, so midnight-js's contract-state reads ask `/contracts/state` for `format=json`, which carries the
+blocks in its body rather than in `X-Umbra-*` headers. The Merkle paths (`/shielded/…`) do not go over the channel:
+the deployments of 12-29 refuse those routes, so the host reads them from `PAGE_HOST_UMBRADB_PATHS_URL`, as public
 data the page checks.
 A verification a chain read made sends no key and does not count as step 1: step 2 stays disabled until the user has
 pressed Verify UmbraDB.
@@ -304,15 +306,15 @@ network's deployment also has its own application id, and the Warden refuses a r
 `PAGE_HOST_TEE_REGISTRATION_ID` names the registration as veritee.io keys it, so it also says which registry the
 registration is in: `staging:<id>` for the staging registry, the bare id for production. The host gives the Warden
 the bare id, and the page links `https://veritee.io/#explorer/reg/<that value>`. As an
-example, for the deployments verified on 12-22 through the staging Warden (the stack's `UMBRADB_TEE_*`), the settings
+example, for the deployments verified on 12-29 through the staging Warden (the stack's `UMBRADB_TEE_*`), the settings
 were:
 
 | Setting | Preprod | Preview |
 | --- | --- | --- |
-| `PAGE_HOST_TEE_ATTESTATION_URL` | `https://attestation.preprod.umbradb-tee.zkdojo.com` | `https://attestation.preview.umbradb-tee.zkdojo.com` |
+| `PAGE_HOST_TEE_ATTESTATION_URL` | `https://attestation.preprod-tee.umbradb.com` | `https://attestation.preview-tee.umbradb.com` |
 | `PAGE_HOST_TEE_WARDEN_URL` | `https://staging.warden.wastedp.io` | `https://staging.warden.wastedp.io` |
 | `PAGE_HOST_TEE_APPLICATION_ID` | `dc9abfe42f01b35fec8c6ec6a551332553b6fff773f2b97f989d953939fcd5e6` | `3a27bec420283cb82841c0da13cc0dd1f0163bc975a8a695fa3991df88a28be0` |
-| `PAGE_HOST_TEE_REGISTRATION_ID` | [`staging:f3d03b2eaa92d150d4522ceda6c27b20e814caa8c98f750231b47eed2a79ce39`](https://veritee.io/#explorer/reg/staging:f3d03b2eaa92d150d4522ceda6c27b20e814caa8c98f750231b47eed2a79ce39) | [`staging:671353fc528f0d9f136d50254b24e4f2dbd1bbcbb6696dfb7d5d58dea32ce00c`](https://veritee.io/#explorer/reg/staging:671353fc528f0d9f136d50254b24e4f2dbd1bbcbb6696dfb7d5d58dea32ce00c) |
+| `PAGE_HOST_TEE_REGISTRATION_ID` | [`staging:561743e6484ccd4c8396bf0a212c7af51ce13358da22c9461c1c4ec38280a12e`](https://veritee.io/#explorer/reg/staging:561743e6484ccd4c8396bf0a212c7af51ce13358da22c9461c1c4ec38280a12e) | [`staging:807ea3eea90719dc7397b19400002e4335f924bb45af451addf6ba4a36e45147`](https://veritee.io/#explorer/reg/staging:807ea3eea90719dc7397b19400002e4335f924bb45af451addf6ba4a36e45147) |
 
 ## Settings
 

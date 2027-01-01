@@ -72,7 +72,9 @@ host_deploy() {
   local commit; commit=$(< "$STAGE/.commit")
   mkdir -p "$BASE/app"
   rm -rf "$BASE/app.next"
-  rsync -a --delete --link-dest="$BASE/app/" "$STAGE/app/" "$BASE/app.next/"
+  # The copy is given the service's owner as it is made: --link-dest links an unchanged file only when its owner matches
+  # app's too, and without that every deploy wrote a full copy of the 20 GB of keys.
+  rsync -a --delete --chown="$SERVICE_USER:$SERVICE_USER" --link-dest="$BASE/app/" "$STAGE/app/" "$BASE/app.next/"
   printf 'commit %s\ndeployed %s by %s\n' "$commit" "$(date -u +%FT%TZ)" "${SUDO_USER:-root}" > "$BASE/app.next/DEPLOYED"
   chown -R "$SERVICE_USER:$SERVICE_USER" "$BASE/app.next"
 

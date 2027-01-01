@@ -8,7 +8,9 @@
 //
 // The state route has two forms, told apart by the answer's `Content-Type`: a newer server answers the state's bytes
 // (`application/octet-stream`), with the asked and the recording block in headers and no ledger parameters, which the
-// parameters route gives; an older one answers JSON with all of it. The codes the provider acts on:
+// parameters route gives; an older one, or a newer one asked `format=json`, answers JSON with all of it. The provider
+// asks `format=json`: an attested proxy (a Veritee TEE's) forwards no header but `Content-Type`, either way, so the
+// bytes form would arrive without its blocks. The codes the provider acts on:
 //
 //   every route      503 no-committed-height (nothing committed yet); 400 invalid-request (a malformed parameter)
 //   head             503 no-committed-height → null
@@ -435,7 +437,7 @@ export class Routes {
     const answer = await this.#send(
       STATE,
       "/contracts/state",
-      { address: wireAddress, height: at === undefined ? undefined : String(at) },
+      { address: wireAddress, height: at === undefined ? undefined : String(at), format: "json" },
       `contract ${wireAddress} at ${at === undefined ? "the committed height" : `height ${at}`}`,
       "application/octet-stream, application/json",
     );
