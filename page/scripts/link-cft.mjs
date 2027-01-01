@@ -3,7 +3,7 @@
 //
 //   node scripts/link-cft.mjs [cft-dir]        default: $CFT_DIR
 //
-// An UmbraCft build is `umbra-cft/contract/UmbraCft.compact` compiled with Compact 0.36.1 (see umbra-cft/README.md).
+// An UmbraCft build is `umbra-cft/contract/UmbraCft.compact` compiled with Compact 0.37.0 (see umbra-cft/README.md).
 // The page proves register, mint, sweep and transfer; midnight-js checks every circuit's verifier key against the
 // deployed token, so the build needs all six.
 
@@ -13,8 +13,8 @@ import { fileURLToPath } from 'node:url';
 
 const PAGE = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const LINK = join(PAGE, '.cft-managed');
-const COMPILER = '0.36.1';
-const RUNTIME = '0.21.0';
+const COMPILER = '0.37.0';
+const RUNTIME = '0.22.0';
 const CIRCUITS = ['register', 'mint', 'sweep', 'transfer', 'clearMemos', 'publishMetadata'];
 /** The witness only UmbraCft has, of the contracts built on OpenZeppelin's ConfidentialFungibleToken. */
 const UMBRA_CFT_WITNESS = 'wit_MetadataAuthoritySK';

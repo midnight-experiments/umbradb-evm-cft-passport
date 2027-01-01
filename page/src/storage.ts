@@ -8,7 +8,7 @@
 //
 // No mnemonic and no wallet key is ever stored: every secret here is derived from the wallet's signatures again.
 
-import type { PrivateStateProvider } from '@midnight-ntwrk/midnight-js-types';
+import type { PrivateStateProvider } from '@midnightntwrk/midnight-js-types';
 
 const STORES = ['private-states', 'signing-keys', 'records'] as const;
 type StoreName = (typeof STORES)[number];

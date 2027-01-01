@@ -1,19 +1,19 @@
-// The Passport drivers' client stack: midnight-js 5.0.1 providers (ledger-v9 1.0.2, compact-runtime 0.21.0) that read
+// The Passport drivers' client stack: midnight-js 6.0.0 providers (ledger-v9 1.0.2, compact-runtime 0.22.0) that read
 // the chain from UmbraDB, for a Passport tree built with passport-port/ (Compact 0.36.1), the contract-state read, and
 // the proof gate on host load.
 
 import { loadavg } from 'node:os';
 
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
-import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
-import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
-import { createLedger9MidnightProvider, createLedger9WalletProvider } from '@midnight-ntwrk/midnight-js-types';
-import { createMidnightProviders } from '@midnight-ntwrk/midnight-js-utils';
+import { httpClientProofProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { createLedger9MidnightProvider, createLedger9WalletProvider } from '@midnightntwrk/midnight-js-types';
+import { createMidnightProviders } from '@midnightntwrk/midnight-js-utils';
 import * as ledger from '@midnightntwrk/ledger-v9';
 
 import { umbradbPublicDataProvider } from '../../../vendor/umbradb-provider/index.ts';
 
-export const stack = 'midnight-js 5.0.1, UmbraDB';
+export const stack = 'midnight-js 6.0.0, UmbraDB';
 
 /** The client side of the relay: keys the relay never sees the secrets of, and the relay's two steps as bytes. */
 export interface RelayClientSide {

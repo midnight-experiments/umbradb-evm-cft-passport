@@ -26,11 +26,12 @@ beside it).
 
 ## Build
 
-Compact 0.36.1 and Node 24:
+Compact 0.37.0 and Node 24. The proving keys and circuits are the same as with 0.36.1, so the tokens below work with
+either build:
 
 ```sh
 npm ci
-npm run compile     # compact compile +0.36.1 contract/UmbraCft.compact contract/managed
+npm run compile     # compact compile +0.37.0 contract/UmbraCft.compact contract/managed
 ```
 
 The output in `contract/managed/` (contract code, ZKIR, prover and verifier keys) is about 365 MB and is not kept in

@@ -15,10 +15,10 @@
 // fee), so they only fill the wallet provider's two key fields.
 
 import * as ledger from '@midnightntwrk/ledger-v9';
-import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
-import { createLedger9MidnightProvider, createLedger9WalletProvider, type PrivateStateProvider } from '@midnight-ntwrk/midnight-js-types';
-import { createMidnightProviders } from '@midnight-ntwrk/midnight-js-utils';
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
+import { httpClientProofProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
+import { createLedger9MidnightProvider, createLedger9WalletProvider, type PrivateStateProvider } from '@midnightntwrk/midnight-js-types';
+import { createMidnightProviders } from '@midnightntwrk/midnight-js-utils';
+import { CompiledContract } from '@midnightntwrk/compact-js';
 
 import { Contract } from '../vendor/passport/src/wallet/contract.js';
 import { makeWitnesses } from '../vendor/passport/src/wallet/witnesses.js';

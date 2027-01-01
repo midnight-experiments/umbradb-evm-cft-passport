@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
-import { httpClientProvingProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
+import { httpClientProvingProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
 
 import type { LogEntry } from '../../src/log.ts';
 import { countedDownload, PROGRESS_EVERY_MS } from '../../src/download.ts';

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
-import { httpClientProvingProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
+import { httpClientProvingProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
 
 import { CACHE_PREFIX, cacheName, KeyStore, type StorageParts } from '../../src/key-store.ts';
 import type { LogEntry } from '../../src/log.ts';

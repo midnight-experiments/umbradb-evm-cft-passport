@@ -1,4 +1,4 @@
-// A CftToken from cft-client (midnight-js 5.0.1, ledger-v9 1.0.2, Compact 0.36.1) deployed through the relay, and the
+// A CftToken from cft-client (midnight-js 6.0.0, ledger-v9 1.0.2, Compact 0.37.0) deployed through the relay, and the
 // deployer's `register` call with it. The client has no wallet, so the relay balances and submits both (POST /balance
 // with the unbound bytes, the relay's finalized bytes read back with ledger-v9, POST /submit). The circuits are proved
 // by the user's proof server given in the arguments.
@@ -13,12 +13,12 @@
 import { getRandomValues } from 'node:crypto';
 import * as path from 'node:path';
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
-import { deployContract } from '@midnight-ntwrk/midnight-js-contracts';
-import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
-import { NodeZkConfigProvider } from '@midnight-ntwrk/midnight-js-node-zk-config-provider';
-import { createLedger9MidnightProvider, createLedger9WalletProvider } from '@midnight-ntwrk/midnight-js-types';
-import { createMidnightProviders } from '@midnight-ntwrk/midnight-js-utils';
+import { CompiledContract } from '@midnightntwrk/compact-js';
+import { deployContract } from '@midnightntwrk/midnight-js-contracts';
+import { httpClientProofProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
+import { NodeZkConfigProvider } from '@midnightntwrk/midnight-js-node-zk-config-provider';
+import { createLedger9MidnightProvider, createLedger9WalletProvider } from '@midnightntwrk/midnight-js-types';
+import { createMidnightProviders } from '@midnightntwrk/midnight-js-utils';
 import * as ledger from '@midnightntwrk/ledger-v9';
 
 import { Contract } from '@cft/contract/managed/contract/index.js';

@@ -11,7 +11,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
+import { CompiledContract } from '@midnightntwrk/compact-js';
 
 import { CustodyAccount } from '../../../vendor/passport/src/wallet/account.js';
 import { Contract } from '../../../vendor/passport/src/wallet/contract.js';

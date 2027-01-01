@@ -20,7 +20,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
+import { CompiledContract } from '@midnightntwrk/compact-js';
 import * as ledger from '@midnightntwrk/ledger-v9';
 
 import { CustodyAccount } from '../../../vendor/passport/src/wallet/account.js';

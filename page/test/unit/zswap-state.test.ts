@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ContractState } from '@midnight-ntwrk/midnight-js-protocol/v9';
+import { ContractState } from '@midnightntwrk/midnight-js-protocol/v9';
 import * as ledger from '@midnightntwrk/ledger-v9';
 
 import { umbradbPublicDataProvider } from '../../vendor/umbradb-provider/index.ts';

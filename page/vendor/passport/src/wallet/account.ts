@@ -18,7 +18,7 @@
 // is recovered by rescanning ledger membership of candidate entries.
 
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
-import { findDeployedContract } from '@midnight-ntwrk/midnight-js-contracts';
+import { findDeployedContract } from '@midnightntwrk/midnight-js-contracts';
 
 import { deployAccountInWaves } from './wave-deploy.js';
 

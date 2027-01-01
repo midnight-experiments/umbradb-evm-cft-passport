@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "compile": "compact compile +0.36.1 contract/UmbraCft.compact contract/managed"
+    "compile": "compact compile +0.37.0 contract/UmbraCft.compact contract/managed"
   },
   "dependencies": {
     "@openzeppelin/compact-contracts": "0.4.0-alpha.5"
