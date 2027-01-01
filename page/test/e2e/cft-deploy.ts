@@ -5,12 +5,12 @@
 
 import { getRandomValues } from 'node:crypto';
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
-import { deployContract } from '@midnight-ntwrk/midnight-js-contracts';
-import { FetchZkConfigProvider } from '@midnight-ntwrk/midnight-js-fetch-zk-config-provider';
-import { httpClientProofProvider } from '@midnight-ntwrk/midnight-js-http-client-proof-provider';
-import { createLedger9MidnightProvider, createLedger9WalletProvider, type PrivateStateProvider } from '@midnight-ntwrk/midnight-js-types';
-import { createMidnightProviders } from '@midnight-ntwrk/midnight-js-utils';
+import { CompiledContract } from '@midnightntwrk/compact-js';
+import { deployContract } from '@midnightntwrk/midnight-js-contracts';
+import { FetchZkConfigProvider } from '@midnightntwrk/midnight-js-fetch-zk-config-provider';
+import { httpClientProofProvider } from '@midnightntwrk/midnight-js-http-client-proof-provider';
+import { createLedger9MidnightProvider, createLedger9WalletProvider, type PrivateStateProvider } from '@midnightntwrk/midnight-js-types';
+import { createMidnightProviders } from '@midnightntwrk/midnight-js-utils';
 import * as ledger from '@midnightntwrk/ledger-v9';
 import * as CftModule from 'cft-managed/contract/index.js';
 

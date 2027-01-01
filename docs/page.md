@@ -23,7 +23,7 @@ bytes: UmbraDB does not keep them.
 
 The confidential token is UmbraCft, in this repository's `umbra-cft/` (see its README): OpenZeppelin's
 `ConfidentialFungibleToken` (0.4.0-alpha.5) with an open mint and MIP-0018 metadata. The page uses tokens of this
-build and deploys none. Compile it with Compact 0.36.1 (`compact update 0.36.1`), the version the page's packages
+build and deploys none. Compile it with Compact 0.37.0 (`compact update 0.37.0`), the version the page's packages
 run:
 
 ```sh

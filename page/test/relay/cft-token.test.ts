@@ -1,4 +1,4 @@
-// A CftToken deploy and register from cft-client (midnight-js 5.0.1, ledger-v9 1.0.2, Compact 0.36.1, the user's proof
+// A CftToken deploy and register from cft-client (midnight-js 6.0.0, ledger-v9 1.0.2, Compact 0.37.0, the user's proof
 // server), balanced and submitted by a running relay: both are accepted, each included transaction is the one the
 // relay balanced, and its DUST spends declare at least its fee at the prices of its block. The relay's fee policy itself is
 // midnight-relay's to test. Needs TEST_RELAY_URL and the rest of helpers/env.ts, and cft-client's build in
@@ -38,7 +38,7 @@ interface DriverResult {
   }[];
 }
 
-describe('a cft-client (midnight-js 5.0.1, ledger-v9 1.0.2) contract through the relay', { skip }, () => {
+describe('a cft-client (midnight-js 6.0.0, ledger-v9 1.0.2) contract through the relay', { skip }, () => {
   let run: string;
   let driver: string;
   const results: Record<string, unknown> = { startedAt: new Date().toISOString() };

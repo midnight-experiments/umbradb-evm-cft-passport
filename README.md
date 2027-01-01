@@ -21,7 +21,7 @@ pays every fee, and the balances are read back in MetaMask through an Ethereum J
 | Page | `page/` | Connects MetaMask, builds every Passport and confidential-token transaction in the browser, shows progress and balances ([docs/page.md](docs/page.md)) |
 | Relay | [midnight-relay](https://github.com/midnight-experiments/midnight-relay) (its own repository) | Adds the DUST fee to a proved transaction from its own wallet, signs, binds and submits it. The page's client for it, `page/src/relay-provider.ts`, is a copy of midnight-relay's `client/relay-provider.ts` |
 | Standard token | `umbra-cft/` | UmbraCft, the confidential token contract the page uses ([README](umbra-cft/README.md)) |
-| Passport port | `passport-port/` | A patch that moves Passport PR 188 to Compact 0.36.1 and midnight-js 5.0.1 ([README](passport-port/README.md)) |
+| Passport port | `passport-port/` | A patch that moves Passport PR 188 to Compact 0.36.1 and midnight-js 6.0.0, and a script for the compiled contract ([README](passport-port/README.md)) |
 | Scripts | `scripts/` | Start and stop the page's services next to a running relay, and the deposit of story 2 |
 
 ## Quick start

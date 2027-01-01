@@ -2,7 +2,7 @@
 
 `src/wallet/` holds the client modules of [Midnight Passport](https://github.com/midnightntwrk/passport) PR 188 at
 `c20d05dc58ba50d862eddefd9f937e7fe394a120`, as `passport-port/passport-0.36.patch` leaves them (Compact 0.36.1,
-compact-runtime 0.21.0, compact-js 3.0.2, midnight-js 5.0.1, ledger-v9 1.0.2), with `browser.patch` applied so that
+compact-runtime 0.22.0, compact-js 6.1.0, midnight-js 6.0.0, ledger-v9 1.0.2), with `browser.patch` applied so that
 they run in a browser. `LICENCE` is Passport's licence (Apache License 2.0); it covers these files and the changes to
 them. `PATCHES.md` lists each change of `browser.patch` and its reason.
 

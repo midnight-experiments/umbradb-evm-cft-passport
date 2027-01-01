@@ -4,7 +4,7 @@
 // submitted by the relay (providers.ts). MetaMask signs only: the two privacy-key requests (`personal_sign`), and one
 // readable request (`eth_signTypedData_v4`) per withdrawal and per change record.
 
-import { createCallTxOptions, submitCallTx } from '@midnight-ntwrk/midnight-js-contracts';
+import { createCallTxOptions, submitCallTx } from '@midnightntwrk/midnight-js-contracts';
 import { MidnightBech32m, ShieldedAddress } from '@midnightntwrk/wallet-sdk-address-format';
 
 import { CustodyAccount } from '../vendor/passport/src/wallet/account.js';

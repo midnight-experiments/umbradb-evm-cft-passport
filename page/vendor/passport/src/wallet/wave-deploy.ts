@@ -51,8 +51,8 @@ import {
 import {
   createUnprovenDeployTx,
   submitTx,
-} from '@midnight-ntwrk/midnight-js-contracts';
-import { LedgerTransaction } from '@midnight-ntwrk/midnight-js-types';
+} from '@midnightntwrk/midnight-js-contracts';
+import { LedgerTransaction } from '@midnightntwrk/midnight-js-types';
 
 import { ARMS, type Arm } from './signer.js';
 

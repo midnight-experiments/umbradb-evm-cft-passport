@@ -6,9 +6,9 @@
 // the most recently used circuit, one circuit only (a different circuit replaces it), until the page is reloaded: one
 // proof downloads each file once, and the next proof of the same circuit downloads nothing.
 
-import { FetchZkConfigProvider } from '@midnight-ntwrk/midnight-js-fetch-zk-config-provider';
-import type { ProverKey, VerifierKey, ZKIR } from '@midnight-ntwrk/midnight-js-types';
-import { assertSafeName } from '@midnight-ntwrk/midnight-js-utils';
+import { FetchZkConfigProvider } from '@midnightntwrk/midnight-js-fetch-zk-config-provider';
+import type { ProverKey, VerifierKey, ZKIR } from '@midnightntwrk/midnight-js-types';
+import { assertSafeName } from '@midnightntwrk/midnight-js-utils';
 
 import { zkFetch, type ZkFetchOptions } from './zk-fetch.ts';
 

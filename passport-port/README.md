@@ -1,12 +1,12 @@
 # Passport on Compact 0.36.1
 
 `passport-0.36.patch` moves Passport PR 188 ([midnightntwrk/passport](https://github.com/midnightntwrk/passport) at
-`c20d05dc58ba50d862eddefd9f937e7fe394a120`) to the versions cft-client uses: Compact 0.36.1, compact-runtime 0.21.0,
-compact-js 3.0.2, midnight-js 5.0.1 and ledger-v9 1.0.2. Midnight Preprod (node 2.1.101) refuses a contract call
+`c20d05dc58ba50d862eddefd9f937e7fe394a120`) to Compact 0.36.1, compact-runtime 0.22.0, compact-js 6.1.0,
+midnight-js 6.0.0 and ledger-v9 1.0.2. Midnight Preprod (node 2.1.101) refuses a contract call
 built with PR 188's own versions (Compact 0.35.0, midnight-js 5.0.0-rc.2, ledger-v9 1.0.0-rc.5) with
 `Custom error: 104`, and accepts one built with these (midnight-relay's `test/preprod/contract-calls.ts`). A Passport account
-built from this patch, deployed and activated through the relay, is accepted on Preprod: all 15 transactions
-(`page/test/relay/preprod/passport-account.ts`).
+built from this patch's earlier version (midnight-js 5.0.1, the same circuits), deployed and activated through the
+relay, is accepted on Preprod: all 15 transactions (`page/test/relay/preprod/passport-account.ts`).
 
 ## Apply
 
@@ -18,6 +18,7 @@ git apply <this folder>/passport-0.36.patch
 cd contract
 npm ci
 compact compile +0.36.1 contracts/account.compact contracts/managed/account
+node <this folder>/set-runtime.mjs contracts/managed/account
 ```
 
 The compile needs Compact 0.36.1 (`compact update 0.36.1`). With proving keys, on an 8-core desktop x86-64 host
@@ -25,10 +26,19 @@ The compile needs Compact 0.36.1 (`compact update 0.36.1`). With proving keys, o
 ZKIR for each of the 68 circuits. `--skip-zk` skips the keys (7 minutes, at most 4.3 GB of memory). The Passport drivers of the relay tests
 (`page/test/relay/passport/`) run against the result with `TEST_PASSPORT_DIR=<passport-0.36>`.
 
+## Why Compact 0.36.1
+
+midnight-js 6.0.0 goes with Compact 0.37.0, but 0.37.0 gives 21 of the account's 68 circuits other keys, among them
+the shielded deposit and withdrawal. An account's contract cannot be replaced after its deployment, so a page built with
+0.37.0 could not make shielded deposits or withdrawals for the accounts that exist. The 0.36.1 circuits run on
+compact-runtime 0.22.0; only the runtime version written in the compiled contract (0.21.0) is refused. `set-runtime.mjs`
+changes that version to 0.22.0 and leaves the circuits and keys as compiled. An existing 0.36.1 build needs only this
+step, not another compile. Once Passport itself moves to 0.37.0, new accounts can move with it.
+
 ## What changes
 
 - `contract/package.json` and `contract/package-lock.json`: the versions above, and wallet-sdk 2.0.1's packages for
-  Passport's own Node wallet. `@midnight-ntwrk/midnight-js-network-id` goes: midnight-js 5.0.1 reads the network id
+  Passport's own Node wallet. `@midnight-ntwrk/midnight-js-network-id` goes: midnight-js reads the network id
   from the providers' `config.networkId`. The compile scripts use `+0.36.1` without `--feature-zkir-v3`; 0.36.1 has
   no such flag and emits ZKIR 3 itself.
 - `contract/src/wallet/wave-deploy.ts`: the deploy and maintenance transactions take the network id from

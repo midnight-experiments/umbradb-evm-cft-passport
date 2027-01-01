@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ProofServerError } from '@midnight-ntwrk/midnight-js-types';
+import { ProofServerError } from '@midnightntwrk/midnight-js-types';
 
 import { describeProofFailure } from '../../src/proof-failure.ts';
 

@@ -10,9 +10,9 @@
 //   cft-token            the token in use: address, network, name, symbol, decimals, metadata authority
 //   cft-known:<address>  the amounts last read, tried first by the next read
 
-import { CompiledContract } from '@midnight-ntwrk/compact-js';
+import { CompiledContract } from '@midnightntwrk/compact-js';
 import { ContractState } from '@midnight-ntwrk/compact-runtime';
-import { findDeployedContract } from '@midnight-ntwrk/midnight-js-contracts';
+import { findDeployedContract } from '@midnightntwrk/midnight-js-contracts';
 import * as CftModule from 'cft-managed/contract/index.js';
 import type { Ledger } from 'cft-managed/contract/index.js';
 
